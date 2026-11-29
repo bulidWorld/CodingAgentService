@@ -95,6 +95,7 @@ class AgentRouter(AgentExecutor):
     """根据任务类型分发聊天或代码任务，并统一处理并发、取消和清理。"""
 
     def __init__(self) -> None:
+        # coding 仓库根目录就是 Codex 的工作空间，按仓库地址映射并跨任务复用。
         self.projects_root = Path(os.environ["PROJECTS_ROOT"]).resolve()
         self.projects_root.mkdir(parents=True, exist_ok=True)
         self.workspace = Path(os.environ["WORKSPACE_ROOT"]).resolve()

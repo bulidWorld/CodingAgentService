@@ -42,7 +42,9 @@ curl http://localhost:8000/ \
 
 公开卡片声明支持 `extendedAgentCard`；扩展卡片额外描述了使用服务端 Git 凭据访问私有仓库的能力。能力描述来自 YAML 配置，并由 A2A SDK 提供的请求处理器通过 RPC 返回。
 
-启动前设置 `PROJECTS_ROOT` 和 `WORKSPACE_ROOT`。Coding 仓库保存在 `PROJECTS_ROOT` 下，首次任务会克隆，后续任务会复用仓库并更新指定分支或 tag。`WORKSPACE_ROOT` 用于服务工作目录。`CODEX_HOME` 存放 Codex 会话历史及服务的 sessionId 映射，生产环境应挂载持久卷。Docker 镜像已设置这三个目录。其他常用配置包括 `PUBLIC_BASE_URL`、`MAX_CONCURRENT_TASKS`、`CODEX_MODEL`、`CODEX_REASONING_EFFORT`、`CODEX_SERVICE_TIER`、`GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL` 和 `ALLOWED_GIT_HOSTS`。
+启动前设置 `PROJECTS_ROOT` 和 `WORKSPACE_ROOT`。Coding 请求按 `repository` 地址映射到 `PROJECTS_ROOT/<仓库名>-<地址哈希>`，这个目录既是下载后的仓库根目录，也是 Codex 工作空间；同一仓库的任务复用该目录，并在任务开始时同步请求的分支。`WORKSPACE_ROOT` 用于 chat 工作目录。`CODEX_HOME` 存放 Codex 会话历史及服务的 sessionId 映射，生产环境应挂载持久卷。Docker 镜像已设置这三个目录。其他常用配置包括 `PUBLIC_BASE_URL`、`MAX_CONCURRENT_TASKS`、`CODEX_MODEL`、`CODEX_REASONING_EFFORT`、`CODEX_SERVICE_TIER`、`GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL` 和 `ALLOWED_GIT_HOSTS`。
+
+`ALLOWED_GIT_HOSTS` 使用逗号分隔的主机名或 IP 地址，不包含协议和端口。私有 IP 仓库只有在该变量中显式列出主机 IP 才允许访问；例如 `http://192.168.100.147:3000/owner/repo.git` 对应配置 `ALLOWED_GIT_HOSTS=192.168.100.147`。
 
 ## 提交任务
 

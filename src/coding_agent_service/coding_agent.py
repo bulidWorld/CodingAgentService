@@ -92,7 +92,12 @@ async def _add_markdown_artifact(
 
 
 def _validate_repository(repository: str) -> None:
-    """限制仓库地址格式和目标主机，降低凭据泄漏及访问内网的风险。"""
+    """校验仓库地址和主机；仅显式列入白名单的私有 IP 可通过校验。
+
+    参数：
+        repository: Git 仓库的 HTTP(S)、SSH 或 SCP 风格地址。
+    返回值：无；地址不符合规则时抛出 TaskInputError。
+    """
     if "\n" in repository or "\r" in repository or repository.startswith("-"):
         raise TaskInputError("Invalid repository URL")
 
@@ -107,22 +112,23 @@ def _validate_repository(repository: str) -> None:
             raise TaskInputError("Do not put credentials in the repository URL; configure Git credentials on the service")
         hostname = parsed.hostname
 
-    if hostname.lower() in {"localhost", "localhost.localdomain"}:
+    normalized_hostname = hostname.lower()
+    if normalized_hostname in {"localhost", "localhost.localdomain"}:
         raise TaskInputError("Local repository URLs are not allowed")
+    allowed_hosts = {
+        host.strip().lower()
+        for host in os.getenv("ALLOWED_GIT_HOSTS", "").split(",")
+        if host.strip()
+    }
     try:
         address = ipaddress.ip_address(hostname)
     except ValueError:
         address = None
     if address is not None and (
         address.is_private or address.is_loopback or address.is_link_local or address.is_reserved
-    ):
+    ) and normalized_hostname not in allowed_hosts:
         raise TaskInputError("Private and local IP addresses are not allowed as repository hosts")
-    allowed_hosts = {
-        host.strip().lower()
-        for host in os.getenv("ALLOWED_GIT_HOSTS", "").split(",")
-        if host.strip()
-    }
-    if allowed_hosts and hostname.lower() not in allowed_hosts:
+    if allowed_hosts and normalized_hostname not in allowed_hosts:
         raise TaskInputError(f"Git host is not allowed: {hostname}")
 
 
