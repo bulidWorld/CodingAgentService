@@ -13,7 +13,7 @@ pip install -e .
 cp ".env copy.example" .env
 ```
 
-设置至少 24 个字符的 `A2A_API_TOKEN`，并配置 `CODEX_GATEWAY_API_KEY`。示例使用 `CODEX_GATEWAY_BASE_URL=http://192.168.100.133:8787/v1`、模型 `gpt-6.2-sol`、推理力度 `low` 和服务层级 `default`，通过 HTTP 调用网关的 Responses API。若直接连接 OpenAI，省略 `CODEX_GATEWAY_BASE_URL` 并提供 `OPENAI_API_KEY` 或已登录的 Codex 凭据。Kubernetes 部署时，将有效客户端密钥注入 `coding-agent-service-secret` 的 `CODEX_GATEWAY_API_KEY`。私有 Git 仓库需要在服务运行环境中配置 SSH key 或 Git credential helper；不要把凭据放进任务 URL。
+设置至少 24 个字符的 `A2A_API_TOKEN`，并配置 `CODEX_GATEWAY_API_KEY`。示例使用 `CODEX_GATEWAY_BASE_URL=http://192.168.100.133:8787/v1`、模型 `gpt-6.2-sol`、推理力度 `low` 和服务层级 `default`，通过 HTTP 调用网关的 Responses API。若直接连接 OpenAI，省略 `CODEX_GATEWAY_BASE_URL` 并提供 `OPENAI_API_KEY` 或已登录的 Codex 凭据。Kubernetes 部署时，将有效客户端密钥注入 `coding-agent-service-secret` 的 `CODEX_GATEWAY_API_KEY`。私有 Forge HTTP(S) 仓库可通过服务环境变量 `FORGE_GIT_USERNAME` 和 `FORGE_GIT_TOKEN` 认证，仓库主机须列入 `ALLOWED_GIT_HOSTS`。SSH 仓库使用服务运行环境中的 SSH key。
 
 加载 `.env` 可使用 `python-dotenv`，或由 systemd、容器编排平台等注入环境变量。然后启动：
 
@@ -21,7 +21,7 @@ cp ".env copy.example" .env
 uvicorn coding_agent_service.server:app --app-dir src --host 0.0.0.0 --port 8000
 ```
 
-卡片地址为 `GET /.well-known/agent-card.json`。所有 `POST` A2A JSON-RPC 请求都必须带 `A2A-Version: 1.0` 和 `Authorization: Bearer <A2A_API_TOKEN>`。服务支持 A2A streaming，长任务可通过 `SendStreamingMessage` 接收仓库同步、Codex 会话、计划与工具、结果收集、本地提交等进度。连续等待时会收到当前 Codex 阶段和耗时。生产环境应通过 HTTPS 暴露服务。
+卡片地址为 `GET /.well-known/agent-card.json`。所有 `POST` A2A JSON-RPC 请求都必须带 `A2A-Version: 1.0` 和 `Authorization: Bearer <A2A_API_TOKEN>`。服务支持 A2A streaming，长任务可通过 `SendStreamingMessage` 接收仓库同步、Codex 会话、计划与工具、结果收集、提交和推送等进度。连续等待时会收到当前 Codex 阶段和耗时。生产环境应通过 HTTPS 暴露服务。
 
 ## Agent 能力发现
 

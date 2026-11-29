@@ -392,7 +392,13 @@ async def execute_codex(
 
     markdown_files: set[Path] = set()
     await set_phase("starting_sdk")
-    async with AsyncCodex(CodexConfig(cwd=str(workdir), env={"CODEX_HOME": str(codex_home)})) as codex:
+    # Forge 凭证由服务的 Git 子进程使用，覆盖 SDK 默认继承的值。
+    codex_env = {
+        "CODEX_HOME": str(codex_home),
+        "FORGE_GIT_USERNAME": "",
+        "FORGE_GIT_TOKEN": "",
+    }
+    async with AsyncCodex(CodexConfig(cwd=str(workdir), env=codex_env)) as codex:
         await set_phase("opening_thread")
         thread = await codex.thread_resume(thread_id, **options) if thread_id else await codex.thread_start(**options)
         logger.info("Codex thread ready", extra={**log_context, "event": "thread_ready", "thread_id": thread.id})

@@ -1,4 +1,4 @@
-"""代码任务流程：校验远程仓库、克隆、调用模型并提交工作区变更。"""
+"""代码任务流程：校验远程仓库、克隆、调用模型、提交并推送工作区变更。"""
 
 from __future__ import annotations
 
@@ -26,12 +26,23 @@ logger = logging.getLogger(__name__)
 
 
 def _git_with_retry(
-    cwd: Path | None, *args: str, task_id: str, attempts: int = 3, timeout: int = 180
+    cwd: Path | None, *args: str, task_id: str, attempts: int = 3, timeout: int = 180,
+    repository: str = "",
 ) -> str:
-    """对 Git 远端瞬时网络错误做有限重试。"""
+    """对 Git 远端瞬时网络错误做有限重试。
+
+    参数：
+        cwd: Git 命令的工作目录。
+        *args: 传给 Git 的命令和参数。
+        task_id: 用于关联日志的任务标识。
+        attempts: 最大尝试次数。
+        timeout: 单次命令超时秒数。
+        repository: 用于限定凭证作用域的仓库地址。
+    返回值：成功时的 Git 标准输出。
+    """
     for attempt in range(1, attempts + 1):
         try:
-            return _git(cwd, *args, task_id=task_id, timeout=timeout)
+            return _git(cwd, *args, task_id=task_id, timeout=timeout, repository=repository)
         except RuntimeError as exc:
             detail = str(exc).lower()
             transient = any(
@@ -132,25 +143,54 @@ def _validate_repository(repository: str) -> None:
         raise TaskInputError(f"Git host is not allowed: {hostname}")
 
 
-def _git(cwd: Path | None, *args: str, task_id: str, timeout: int = 180) -> str:
-    """运行非交互 Git 命令并记录步骤耗时。"""
+def _git(
+    cwd: Path | None, *args: str, task_id: str, timeout: int = 180, repository: str = "",
+) -> str:
+    """运行非交互 Git 命令并记录步骤耗时。
+
+    参数：
+        cwd: Git 命令的工作目录。
+        *args: 传给 Git 的命令和参数。
+        task_id: 用于关联日志的任务标识。
+        timeout: 命令超时秒数。
+        repository: 用于限定凭证作用域的仓库地址。
+    返回值：Git 标准输出，去除首尾空白。
+    """
     command = "commit" if args[0] == "-c" else args[0]
     context = {"log_type": "business", "task_id": task_id, "git_command": command}
     started = time.monotonic()
     logger.info("Git command started", extra={**context, "event": "git_command_started"})
     status = "failed"
     try:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        git_options = []
+        allowed_hosts = {host.strip().lower() for host in env.get("ALLOWED_GIT_HOSTS", "").split(",")}
+        remote = urlsplit(repository) if repository else None
+        if (
+            remote and remote.scheme in {"http", "https"} and remote.hostname in allowed_hosts
+            and env.get("FORGE_GIT_USERNAME") and env.get("FORGE_GIT_TOKEN")
+        ):
+            # 凭证仅提供给允许的仓库主机，辅助程序只响应读取请求。
+            helper = (
+                '!f() { if [ "$1" = get ]; then '
+                'printf "username=%s\\npassword=%s\\n" "$FORGE_GIT_USERNAME" "$FORGE_GIT_TOKEN"; '
+                'fi; }; f'
+            )
+            key = f"credential.{remote.scheme}://{remote.netloc}.helper"
+            git_options.extend(("-c", f"{key}=", "-c", f"{key}={helper}"))
         result = subprocess.run(
-            ["git", *args],
+            ["git", *git_options, *args],
             cwd=cwd,
             check=False,
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            env=env,
         )
         if result.returncode:
             detail = (result.stderr or result.stdout).strip()
+            if token := env.get("FORGE_GIT_TOKEN"):
+                detail = detail.replace(token, "[redacted]")
             raise RuntimeError(f"git {command} failed: {detail[-3000:]}")
         status = "completed"
         return result.stdout.strip()
@@ -179,19 +219,22 @@ def _clone_repository(repository: str, branch: str, tag: str, destination: Path,
         remote = "origin" if destination.exists() else repository
         git_cwd = destination if destination.exists() else None
         found_branch = _git_with_retry(
-            git_cwd, "ls-remote", "--heads", remote, f"refs/heads/{branch}", task_id=task_id
+            git_cwd, "ls-remote", "--heads", remote, f"refs/heads/{branch}",
+            task_id=task_id, repository=repository,
         )
         if not found_branch:
             raise TaskInputError(f"Branch '{branch}' was not found in the remote repository")
         if destination.exists():
             # Reused single-branch clones may have a narrow fetch refspec for a different branch.
             branch_ref = f"refs/remotes/origin/{branch}"
-            git(destination, "fetch", "--no-tags", "origin", f"+refs/heads/{branch}:{branch_ref}")
+            git(destination, "fetch", "--no-tags", "origin", f"+refs/heads/{branch}:{branch_ref}",
+                repository=repository)
             git(destination, "checkout", "-B", branch, branch_ref)
             git(destination, "reset", "--hard", branch_ref)
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            git(None, "clone", "--no-tags", "--single-branch", "--branch", branch, repository, str(destination))
+            git(None, "clone", "--no-tags", "--single-branch", "--branch", branch, repository, str(destination),
+                repository=repository)
         status = 200
     except Exception:
         logger.exception(
@@ -217,7 +260,7 @@ def _clone_repository(repository: str, branch: str, tag: str, destination: Path,
 
 
 class CodingAgent:
-    """克隆指定分支、执行代码修改，并将变更提交到本地仓库。"""
+    """克隆指定分支、执行代码修改，并将提交推送到远端仓库。"""
 
     async def execute(
         self,
@@ -232,7 +275,20 @@ class CodingAgent:
         session_id: str,
         resume: bool,
     ) -> Path:
-        """完成代码任务；无变更时直接返回结果，有变更时创建本地提交。"""
+        """执行代码任务，有变更时提交并推送到请求的分支。
+
+        参数：
+            repository: 远端仓库地址。
+            branch: 任务指定的分支。
+            tag: 用于任务标识的标签。
+            instruction: 用户任务描述。
+            workdir: 本地仓库目录。
+            cancel_event: 任务取消信号。
+            updater: A2A 任务状态更新器。
+            session_id: Codex 会话标识。
+            resume: 是否续接已有会话。
+        返回值：本地仓库目录。
+        """
         context = {
             "log_type": "llm", "provider": "codex", "task_id": updater.task_id,
             "session_id": session_id, "workspace": str(workdir), "branch": branch, "tag": tag,
@@ -341,11 +397,17 @@ class CodingAgent:
             f"{prefix}: {commit_title}",
         )
         commit_sha = await asyncio.to_thread(git, workdir, "rev-parse", "HEAD")
+        # 使用已校验的仓库地址和完整分支引用，避免推送其他引用。
+        await report_phase("push_changes", f"正在推送提交到分支 {branch}", commit_sha=commit_sha)
+        await asyncio.to_thread(
+            _git_with_retry, workdir, "push", repository, f"{commit_sha}:refs/heads/{branch}",
+            task_id=updater.task_id, repository=repository,
+        )
         await report_phase(
-            "publish_results", "本地提交已创建，正在发布任务结果",
+            "publish_results", "提交已推送，正在发布任务结果",
             notify=False, commit_sha=commit_sha,
         )
-        summary = result.text or "代码修改已完成并提交。"
+        summary = result.text or "代码修改已完成，提交已推送。"
         for path, content in markdown_contents:
             await _add_markdown_artifact(updater, path, content)
         status_message = (

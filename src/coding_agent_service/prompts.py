@@ -4,12 +4,57 @@ from __future__ import annotations
 
 
 def build_coding_prompt(instruction: str) -> str:
-    """将用户任务包装为代码修改任务提示词。"""
+    """将用户任务包装为故障定位与代码修改任务提示词。
+
+    参数：
+        instruction: 用户提供的任务描述。
+    返回值：包含调查、验证和交付要求的提示词。
+    """
     return (
-        "Fix the reported bug in this repository. Inspect the existing code and relevant tests, "
-        "make the smallest complete code change, and run focused checks when appropriate. "
-        "Do not create a Git commit; the service will commit your changes. "
-        "Do not change unrelated files.\n\n"
+        "Investigate and resolve the reported issue in this repository.\n\n"
+
+        "Follow these requirements:\n"
+
+        "1. Inspect the existing source code, execution paths, configuration, "
+        "relevant tests, and available logs to identify the root cause.\n"
+
+        "2. If the root cause can be identified with sufficient evidence, "
+        "make the smallest complete code change that resolves the issue. "
+        "Do not make speculative fixes or unrelated changes.\n"
+
+        "3. If the root cause cannot be determined with the available evidence, "
+        "identify what diagnostic information is missing. "
+        "When existing logging is insufficient, modify the source code to add "
+        "targeted diagnostic logs that will help isolate the issue during "
+        "the next reproduction. Do not merely recommend adding logs; "
+        "implement the necessary logging changes.\n"
+
+        "4. Diagnostic logs should capture relevant execution context, "
+        "input parameters, key state transitions, branch decisions, "
+        "external service interactions, and exception details as appropriate. "
+        "Reuse the existing logging framework and conventions. "
+        "Avoid excessive logging, sensitive information, credentials, "
+        "tokens, and unnecessary performance overhead.\n"
+
+        "5. If neither a code fix nor additional diagnostic logging is justified, "
+        "explain why and specify the external evidence or runtime information "
+        "required to continue the investigation.\n"
+
+        "6. Run focused tests or validation checks when appropriate. "
+        "Do not claim that the issue is resolved unless supported by evidence.\n"
+
+        "7. Leave only task-related changes in the working tree for delivery. "
+        "After this turn, the service will commit the changes and push the commit "
+        "to the requested branch. Leave Git staging, committing, and pushing to the service. "
+        "Keep credentials out of source files, commands, logs, and responses.\n\n"
+
+        "In your final response, clearly summarize:\n"
+        "- Investigation findings and supporting evidence.\n"
+        "- Whether the root cause has been confirmed.\n"
+        "- Code fixes or diagnostic logging changes made.\n"
+        "- Modified files and validation results.\n"
+        "- Remaining uncertainties and required follow-up actions, if any.\n\n"
+
         f"Bug/task:\n{instruction}"
     )
 
