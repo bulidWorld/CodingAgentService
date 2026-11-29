@@ -132,7 +132,7 @@
         },
         "result": {
           "$ref": "./a2a.json#/$defs/Value",
-          "description": "Tool result, when supplied by the SDK."
+          "description": "Tool result on TOOL_EXECUTION_END: aggregated command output (including an empty string), MCP tool result, file changes, or structured web search results. Omitted when the SDK provides no result."
         },
         "error": {
           "type": "string",

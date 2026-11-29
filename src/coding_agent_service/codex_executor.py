@@ -21,7 +21,6 @@ from openai_codex.generated.v2_all import (
     ItemCompletedNotification,
     ItemStartedNotification,
     McpToolCallThreadItem,
-    McpToolCallResult,
     MessagePhase,
     PatchApplyStatus,
     ReasoningEffort,
@@ -29,6 +28,7 @@ from openai_codex.generated.v2_all import (
     TurnCompletedNotification,
     TurnPlanUpdatedNotification,
     TurnStatus,
+    WebSearchThreadItem,
 )
 
 from coding_agent_service.codex_models import CodexResult
@@ -235,7 +235,7 @@ class CodexEventHandler:
             await self.publish_progress(item.text)
 
     async def _handle_tool(self, item: object, status: str) -> None:
-        """记录工具生命周期并发布结构化工具事件和文本进度。
+        """记录工具生命周期并发布结构化工具事件。
 
         参数：
             item: Codex 工具线程项。
@@ -261,10 +261,6 @@ class CodexEventHandler:
         if (isinstance(item, FileChangeThreadItem) and status == "completed"
                 and item.status == PatchApplyStatus.completed):
             self.markdown_files.update(_markdown_paths(item, self.workdir))
-        action = "开始" if status == "started" else "结束"
-        label = TOOL_LABELS[item.type]
-        if isinstance(item, McpToolCallThreadItem):
-            label = f"{label} {item.server}/{item.tool} "
         tool_event: dict[str, object] = {
             "type": "TOOL_EXECUTION_START" if status == "started" else "TOOL_EXECUTION_END",
             "toolCallId": item.id,
@@ -274,12 +270,17 @@ class CodexEventHandler:
         if isinstance(item, McpToolCallThreadItem) and item.arguments is not None:
             tool_event["arguments"] = item.arguments
         if status == "completed":
-            result = getattr(item, "result", None) or getattr(item, "aggregated_output", None)
+            result = None
+            if isinstance(item, CommandExecutionThreadItem):
+                result = item.aggregated_output
+            elif isinstance(item, McpToolCallThreadItem) and item.result is not None:
+                result = item.result.model_dump(mode="json", by_alias=True)
+            elif isinstance(item, FileChangeThreadItem):
+                result = [change.model_dump(mode="json", by_alias=True) for change in item.changes]
+            elif isinstance(item, WebSearchThreadItem):
+                result = item.results
             if result is not None:
-                tool_event["result"] = (
-                    result.model_dump(mode="json", by_alias=True)
-                    if isinstance(result, McpToolCallResult) else result
-                )
+                tool_event["result"] = result
             error = getattr(item, "error", None)
             if error is not None:
                 tool_event["error"] = (
@@ -291,8 +292,6 @@ class CodexEventHandler:
             if isinstance(item, CommandExecutionThreadItem):
                 tool_event["exitCode"] = item.exit_code
         await self.publish_response_data(tool_event)
-        detail = f"（退出码 {exit_code}）" if exit_code else ""
-        await self.publish_progress(f"Codex {label}{action}{detail}")
 
     async def _handle_turn_completed(self, payload: TurnCompletedNotification) -> None:
         """检查 turn 是否成功完成。
