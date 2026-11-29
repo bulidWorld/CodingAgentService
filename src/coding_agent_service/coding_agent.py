@@ -17,9 +17,9 @@ from urllib.parse import unquote, urlparse, urlsplit
 
 from a2a.server.tasks import TaskUpdater
 from a2a.types import Artifact, Part, TaskArtifactUpdateEvent, TaskState
-from a2a.helpers import new_data_part, new_text_message, new_text_part
+from a2a.helpers import new_text_part
 
-from coding_agent_service.codex_client import run_codex
+from coding_agent_service.codex_client import publish_status_data, publish_status_message, run_codex
 from coding_agent_service.errors import TaskInputError
 
 logger = logging.getLogger(__name__)
@@ -234,10 +234,7 @@ class CodingAgent:
         git = partial(_git, task_id=updater.task_id)
 
         async def forward_message(message: str) -> None:
-            await updater.update_status(
-                state=TaskState.TASK_STATE_WORKING,
-                message=new_text_message(message),
-            )
+            await publish_status_message(updater, message)
 
         async def report_phase(
             phase: str, message: str, *, notify: bool = True, **fields: object,
@@ -280,8 +277,6 @@ class CodingAgent:
             notify=False,
             file_count=len(markdown_paths),
         )
-        await updater.add_artifact(parts=[new_data_part({"sessionId": result.session_id})])
-
         markdown_contents: list[tuple[Path, str]] = []
         for path in markdown_paths:
             if path.is_file():
@@ -294,12 +289,17 @@ class CodingAgent:
         if not status:
             await report_phase("publish_results", "正在发布任务结果", notify=False)
             summary = result.text or "Codex 未生成代码变更；仓库保持不变。"
-            await updater.add_artifact(parts=[new_data_part({"type": "MESSAGE", "text": summary})])
+            await publish_status_message(updater, summary)
             for path, content in markdown_contents:
                 await _add_markdown_artifact(updater, path, content)
-            await updater.update_status(
+            await publish_status_data(
+                updater,
+                {
+                    "type": "MESSAGE",
+                    "text": f"{summary}\n\n任务完成，没有需要提交的代码变更",
+                    "sessionId": result.session_id,
+                },
                 state=TaskState.TASK_STATE_COMPLETED,
-                message=new_text_message(f"{summary}\n\n任务完成，没有需要提交的代码变更"),
             )
             return workdir
 
@@ -307,9 +307,10 @@ class CodingAgent:
         await asyncio.to_thread(git, workdir, "add", "--all")
         staged = await asyncio.to_thread(git, workdir, "diff", "--cached", "--name-only")
         if not staged:
-            await updater.update_status(
+            await publish_status_data(
+                updater,
+                {"type": "MESSAGE", "text": "工作区存在变更，但没有可提交的暂存内容"},
                 state=TaskState.TASK_STATE_FAILED,
-                message=new_text_message("工作区存在变更，但没有可提交的暂存内容"),
             )
             return workdir
 
@@ -340,15 +341,16 @@ class CodingAgent:
             notify=False, commit_sha=commit_sha,
         )
         summary = result.text or "代码修改已完成并提交。"
-        await updater.add_artifact(parts=[new_data_part({"type": "MESSAGE", "text": summary})])
+        await publish_status_message(updater, summary)
         for path, content in markdown_contents:
             await _add_markdown_artifact(updater, path, content)
         status_message = (
             f"{summary}\n\n分支：{branch}\nTag：{tag}\nCommit：{commit_sha}\n修改文件：\n"
             + "\n".join(f"- {name}" for name in changed_files)
         )
-        await updater.update_status(
+        await publish_status_data(
+            updater,
+            {"type": "MESSAGE", "text": status_message, "sessionId": result.session_id},
             state=TaskState.TASK_STATE_COMPLETED,
-            message=new_text_message(status_message),
         )
         return workdir

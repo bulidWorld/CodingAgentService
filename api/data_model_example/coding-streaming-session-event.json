@@ -2,18 +2,24 @@
   "jsonrpc": "2.0",
   "id": "coding-stream-resume-001",
   "result": {
-    "artifactUpdate": {
+    "statusUpdate": {
       "taskId": "task-coding-stream-resume-001",
       "contextId": "context-coding-stream-resume-001",
-      "artifact": {
-        "artifactId": "artifact-coding-stream-session-001",
-        "parts": [
-          {
-            "data": {
-              "sessionId": "0b00de62-b879-4f3e-a742-40e52cb0ed20"
+      "status": {
+        "state": "TASK_STATE_COMPLETED",
+        "message": {
+          "messageId": "message-coding-stream-session-001",
+          "role": "ROLE_AGENT",
+          "parts": [
+            {
+              "data": {
+                "type": "MESSAGE",
+                "text": "聊天完成",
+                "sessionId": "0b00de62-b879-4f3e-a742-40e52cb0ed20"
+              }
             }
-          }
-        ]
+          ]
+        }
       }
     }
   }

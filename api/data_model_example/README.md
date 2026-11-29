@@ -23,7 +23,7 @@ Schema 的请求/响应边界通过模型名和 `description` 标注：`CodingAg
 
 ## 响应中的结构化 part
 
-响应消息使用 `CodingAgentResponseMessagePart`，其 `data` 符合 `CodingAgentResponsePartData`。`data.type` 用于区分 `MESSAGE`、`TOOL_EXECUTION_START` 和 `TOOL_EXECUTION_END`。工具事件可带 `toolCallId`、`toolName`、`arguments`、`result`、`status`、`exitCode` 或 `error`；Codex SDK 未提供的字段可以省略。同一次工具调用的开始和结束事件使用 Codex item 的同一个 ID 作为 `toolCallId`。普通文本响应仍可使用 A2A 的 `text` part。
+响应消息使用 `CodingAgentResponseMessagePart`，其 `data` 符合 `CodingAgentResponsePartData`。流式响应中的 `MESSAGE`、`TOOL_EXECUTION_START` 和 `TOOL_EXECUTION_END` 放在 `statusUpdate.status.message.parts[].data`；`artifactUpdate.artifact.parts[]` 只承载附件内容。`data.type` 用于区分三类事件。工具事件可带 `toolCallId`、`toolName`、`arguments`、`result`、`status`、`exitCode` 或 `error`；Codex SDK 未提供的字段可以省略。同一次工具调用的开始和结束事件使用 Codex item 的同一个 ID 作为 `toolCallId`。会话 ID 通过完成状态的 `MESSAGE` 事件中的 `sessionId` 返回。普通文本响应仍可使用 A2A 的 `text` part。
 
 例如，工具开始执行时可以这样表示：
 
@@ -61,6 +61,6 @@ Schema 的请求/响应边界通过模型名和 `description` 标注：`CodingAg
 
 在 `params.message.parts[].data` 中传入可选的 `sessionId`。省略、传 `null` 或传空白字符串都会新建会话。下一次请求传入返回的 UUID 即可续聊，也可在 JSON text part 中传入该字段。
 
-普通响应在 `result.task.artifacts[].parts[].data.sessionId` 返回会话 ID。流式响应在 `result.artifactUpdate.artifact.parts[].data.sessionId` 返回。该字段由服务生成并映射到 Codex 会话，A2A 的 `taskId` 和 `contextId` 仍按原协议使用。
+响应在完成状态消息的 `parts[].data.sessionId` 返回会话 ID；流式响应位于 `statusUpdate.status.message.parts[].data.sessionId`。该字段由服务生成并映射到 Codex 会话，A2A 的 `taskId` 和 `contextId` 仍按原协议使用。
 
 续聊时使用相同的任务类型，coding 任务还需传入相同的仓库和分支。续聊恢复 Codex 的对话历史，代码工作区仍会按现有规则同步到远端分支。跨服务重启续聊需要持久化 `CODEX_HOME` 中的会话记录和会话映射，并保持工作目录路径一致。

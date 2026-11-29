@@ -7,9 +7,7 @@ from pathlib import Path
 
 from a2a.server.tasks import TaskUpdater
 from a2a.types import TaskState
-from a2a.helpers import new_data_part, new_text_message, new_text_part
-
-from coding_agent_service.codex_client import run_codex
+from coding_agent_service.codex_client import publish_status_data, publish_status_message, run_codex
 
 
 class ChatAgent:
@@ -27,15 +25,9 @@ class ChatAgent:
     ) -> Path:
         """调用 Codex 并将回复作为 A2A artifact 返回。"""
         workdir.mkdir(parents=True, exist_ok=False)
-        await updater.update_status(
-            state=TaskState.TASK_STATE_WORKING,
-            message=new_text_message("Codex 正在回复"),
-        )
+        await publish_status_message(updater, "Codex 正在回复")
         async def forward_message(message: str) -> None:
-            await updater.update_status(
-                state=TaskState.TASK_STATE_WORKING,
-                message=new_text_message(message),
-            )
+            await publish_status_message(updater, message)
 
         result, _markdown_paths = await run_codex(
             workdir, instruction, cancel_event,
@@ -44,13 +36,10 @@ class ChatAgent:
         )
         if cancel_event.is_set():
             raise asyncio.CancelledError
-        await updater.add_artifact(parts=[
-            new_text_part(result.text or "模型没有返回文本内容。"),
-            new_data_part({"type": "MESSAGE", "text": result.text or "模型没有返回文本内容。"}),
-            new_data_part({"sessionId": result.session_id}),
-        ])
-        await updater.update_status(
+        await publish_status_message(updater, result.text or "模型没有返回文本内容。")
+        await publish_status_data(
+            updater,
+            {"type": "MESSAGE", "text": "聊天完成", "sessionId": result.session_id},
             state=TaskState.TASK_STATE_COMPLETED,
-            message=new_text_message("聊天完成"),
         )
         return workdir

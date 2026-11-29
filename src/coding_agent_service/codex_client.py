@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from a2a.server.tasks import TaskUpdater
-from a2a.types import Artifact, TaskArtifactUpdateEvent
+from a2a.types import Message, Role, TaskState
 
 from coding_agent_service.errors import TaskInputError
 from coding_agent_service.codex_executor import execute_codex
@@ -22,6 +22,40 @@ logger = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 30
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 30 * 60
+
+
+async def publish_status_message(updater: TaskUpdater, message: str) -> None:
+    """将普通文本消息作为工作中状态更新发送。
+
+    参数：
+        updater: A2A 任务更新器。
+        message: 要发送给客户端的文本内容。
+    返回值：无。
+    """
+    await publish_status_data(updater, {"type": "MESSAGE", "text": message})
+
+
+async def publish_status_data(
+    updater: TaskUpdater, data: dict[str, object], *, state: TaskState = TaskState.TASK_STATE_WORKING,
+) -> None:
+    """将结构化响应 part 放入 statusUpdate.status.message.parts 发布。
+
+    参数：
+        updater: A2A 任务更新器。
+        data: 符合 CodingAgentResponsePartData 的事件对象。
+        state: 要发布的任务状态，默认为工作中。
+    返回值：无。
+    """
+    await updater.update_status(
+        state=state,
+        message=Message(
+            message_id=str(uuid.uuid4()),
+            role=Role.ROLE_AGENT,
+            parts=[new_data_part(data)],
+            task_id=updater.task_id,
+            context_id=updater.context_id,
+        ),
+    )
 
 WAIT_MESSAGES = {
     "starting_sdk": "正在初始化 Codex SDK",
@@ -113,18 +147,15 @@ async def run_codex(
             last_progress = time.monotonic()
 
     async def publish_response_data(data: dict[str, object]) -> None:
-        """将一个符合响应模型的结构化 data part 发布为 artifact。"""
+        """将结构化响应事件作为 statusUpdate 中的消息 part 发布。
+
+        参数：
+            data: 符合 CodingAgentResponsePartData 的事件对象。
+        返回值：无。
+        """
         if updater is None:
             return
-        artifact = Artifact(artifact_id=str(uuid.uuid4()), parts=[new_data_part(data)])
-        await updater.event_queue.enqueue_event(
-            TaskArtifactUpdateEvent(
-                task_id=updater.task_id,
-                context_id=updater.context_id,
-                artifact=artifact,
-                last_chunk=True,
-            )
-        )
+        await publish_status_data(updater, data)
 
     async def set_phase(value: str) -> None:
         nonlocal phase
@@ -144,7 +175,6 @@ async def run_codex(
             branch=branch, log_context=log_context, set_phase=set_phase,
             publish_progress=publish_progress, publish_response_data=publish_response_data,
             set_last_event_method=lambda value: _set_last_event_method(value), get_mcp_servers=_mcp_servers,
-            updater=updater,
         )
 
     def _set_last_event_method(value: str) -> None:

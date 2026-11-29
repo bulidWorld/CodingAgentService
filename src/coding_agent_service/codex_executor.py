@@ -30,9 +30,6 @@ from openai_codex.generated.v2_all import (
     TurnPlanUpdatedNotification,
     TurnStatus,
 )
-from a2a.server.tasks import TaskUpdater
-from a2a.types import TaskState
-from a2a.helpers import new_data_part, new_text_message, new_text_part
 
 from coding_agent_service.codex_models import CodexResult
 from coding_agent_service.errors import TaskInputError
@@ -78,7 +75,6 @@ class CodexEventHandler:
         publish_progress: Callable[..., Awaitable[None]],
         publish_response_data: Callable[[dict[str, object]], Awaitable[None]],
         set_phase: Callable[[str], Awaitable[None]],
-        updater: TaskUpdater | None,
     ) -> None:
         """初始化事件处理器。
 
@@ -90,7 +86,6 @@ class CodexEventHandler:
             publish_progress: 发布纯文本进度的异步回调。
             publish_response_data: 发布结构化响应事件的异步回调。
             set_phase: 更新当前执行阶段的异步回调。
-            updater: 可选的 A2A 更新器，用于补充 artifact 并完成任务。
         """
         self.turn_context = turn_context
         self.workdir = workdir
@@ -99,7 +94,6 @@ class CodexEventHandler:
         self.publish_progress = publish_progress
         self.publish_response_data = publish_response_data
         self._set_phase = set_phase
-        self.updater = updater
         self.final_text = ""
         self.completed = False
         self.generating_reply = False
@@ -316,15 +310,7 @@ class CodexEventHandler:
             detail = payload.turn.error.message if payload.turn.error else payload.turn.status.value
             raise RuntimeError(f"Codex 任务失败：{detail}")
         completion_text = self.final_text or "Codex 执行完成。"
-        if self.updater is not None:
-            await self.updater.add_artifact(parts=[
-                new_text_part(completion_text),
-                new_data_part({"type": "MESSAGE", "text": completion_text}),
-            ])
-            await self.updater.update_status(
-                state=TaskState.TASK_STATE_COMPLETED,
-                message=new_text_message(completion_text),
-            )
+        await self.publish_response_data({"type": "MESSAGE", "text": completion_text})
         self.completed = True
 
 
@@ -342,7 +328,6 @@ async def execute_codex(
     publish_response_data: Callable[[dict[str, object]], Awaitable[None]],
     set_last_event_method: Callable[[str], None],
     get_mcp_servers: Callable[[], dict[str, dict[str, str | bool]]],
-    updater: TaskUpdater | None,
 ) -> tuple[CodexResult, list[Path]]:
     """建立 Codex 会话、执行 turn，并收集结果和 Markdown 文件。
 
@@ -423,7 +408,7 @@ async def execute_codex(
         handler = CodexEventHandler(
             turn_context=turn_context, workdir=workdir, markdown_files=markdown_files,
             tool_started={}, publish_progress=publish_progress, publish_response_data=publish_response_data,
-            set_phase=set_phase, updater=updater,
+            set_phase=set_phase,
         )
         try:
             async with aclosing(turn.stream()) as stream:

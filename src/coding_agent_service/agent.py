@@ -17,7 +17,6 @@ from a2a.helpers import (
     get_data_parts,
     get_message_text,
     new_task_from_user_message,
-    new_text_message,
     new_text_part,
 )
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -27,6 +26,7 @@ from a2a.types import TaskState
 
 from coding_agent_service.chat_agent import ChatAgent
 from coding_agent_service.coding_agent import CodingAgent
+from coding_agent_service.codex_client import publish_status_data, publish_status_message
 from coding_agent_service.errors import TaskInputError
 
 logger = logging.getLogger(__name__)
@@ -111,10 +111,7 @@ class AgentRouter(AgentExecutor):
         if context.current_task is None:
             await event_queue.enqueue_event(task)
         updater = TaskUpdater(event_queue, task.id, task.context_id)
-        await updater.update_status(
-            state=TaskState.TASK_STATE_WORKING,
-            message=new_text_message("正在准备任务"),
-        )
+        await publish_status_message(updater, "正在准备任务")
 
         cancel_event = asyncio.Event()
         # cancel() 通过任务 ID 设置事件；执行结束后必须移除，避免字典持续增长。
@@ -172,16 +169,18 @@ class AgentRouter(AgentExecutor):
         except asyncio.CancelledError:
             logger.info("Agent task cancelled", extra={"log_type": "business", "event": "task_finished",
                         "task_id": task.id, "status_detail": "cancelled"})
-            await updater.update_status(
+            await publish_status_data(
+                updater,
+                {"type": "MESSAGE", "text": "任务已取消"},
                 state=TaskState.TASK_STATE_CANCELED,
-                message=new_text_message("任务已取消"),
             )
         except Exception as exc:
             logger.exception("Agent task failed", extra={"log_type": "exception", "task_id": task.id})
             await updater.add_artifact(parts=[new_text_part(f"任务失败：{exc}")])
-            await updater.update_status(
+            await publish_status_data(
+                updater,
+                {"type": "MESSAGE", "text": "智能体任务失败"},
                 state=TaskState.TASK_STATE_FAILED,
-                message=new_text_message("智能体任务失败"),
             )
         finally:
             self._cancel_events.pop(task.id, None)
