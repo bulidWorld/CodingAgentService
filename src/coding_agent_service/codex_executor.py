@@ -226,13 +226,13 @@ class CodexEventHandler:
         """
         if started:
             return
-        if item.phase != MessagePhase.commentary:
-            self.final_text = item.text
         self.generating_reply = False
-        if item.text:
-            if item.phase != MessagePhase.commentary:
-                await self.publish_response_data({"type": "MESSAGE", "text": item.text})
-            await self.publish_progress(item.text)
+        if item.phase == MessagePhase.commentary:
+            if item.text:
+                await self.publish_progress(item.text)
+        else:
+            # 最终正文交给上层随 A2A 任务完成事件发布。
+            self.final_text = item.text
 
     async def _handle_tool(self, item: object, status: str) -> None:
         """记录工具生命周期并发布结构化工具事件。
@@ -308,8 +308,6 @@ class CodexEventHandler:
         if payload.turn.status != TurnStatus.completed:
             detail = payload.turn.error.message if payload.turn.error else payload.turn.status.value
             raise RuntimeError(f"Codex 任务失败：{detail}")
-        completion_text = self.final_text or "Codex 执行完成。"
-        await self.publish_response_data({"type": "MESSAGE", "text": completion_text})
         self.completed = True
 
 

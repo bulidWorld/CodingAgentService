@@ -295,7 +295,6 @@ class CodingAgent:
         if not status:
             await report_phase("publish_results", "正在发布任务结果", notify=False)
             summary = result.text or "Codex 未生成代码变更；仓库保持不变。"
-            await publish_status_message(updater, summary)
             for path, content in markdown_contents:
                 await _add_markdown_artifact(updater, path, content)
             await publish_status_data(
@@ -347,7 +346,6 @@ class CodingAgent:
             notify=False, commit_sha=commit_sha,
         )
         summary = result.text or "代码修改已完成并提交。"
-        await publish_status_message(updater, summary)
         for path, content in markdown_contents:
             await _add_markdown_artifact(updater, path, content)
         status_message = (
