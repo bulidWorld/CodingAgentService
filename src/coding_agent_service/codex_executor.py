@@ -191,7 +191,6 @@ class CodexEventHandler:
         if payload.delta and not self.generating_reply:
             self.generating_reply = True
             logger.info("Codex reply started", extra={**self.turn_context, "event": "reply_started"})
-            await self.publish_progress("Codex 正在生成回复")
 
     async def _handle_item(self, payload: ItemStartedNotification | ItemCompletedNotification) -> None:
         """处理 item 生命周期事件，并分发消息或工具事件。
@@ -324,7 +323,7 @@ async def execute_codex(
     publish_progress: Callable[..., Awaitable[None]],
     publish_response_data: Callable[[dict[str, object]], Awaitable[None]],
     set_last_event_method: Callable[[str], None],
-    get_mcp_servers: Callable[[], dict[str, dict[str, str | bool]]],
+    get_mcp_servers: Callable[[bool], dict[str, dict[str, str | bool | list[str]]]],
 ) -> tuple[CodexResult, list[Path]]:
     """建立 Codex 会话、执行 turn，并收集结果和 Markdown 文件。
 
@@ -340,7 +339,7 @@ async def execute_codex(
         publish_progress: 发布进度文本的异步回调。
         publish_response_data: 发布结构化响应数据的异步回调。
         set_last_event_method: 保存最近 SDK event 方法名的回调。
-        get_mcp_servers: 获取并记录 MCP 服务配置的回调。
+        get_mcp_servers: 按任务模式获取并记录 MCP 服务配置的回调。
     返回：
         Codex 最终文本结果及修改的 Markdown 文件路径。
     """
@@ -360,7 +359,7 @@ async def execute_codex(
             raise TaskInputError("续聊必须使用原来的任务类型、仓库和分支")
         thread_id = saved["thread_id"]
 
-    config = {"mcp_servers": {} if chat else get_mcp_servers()}
+    config = {"mcp_servers": get_mcp_servers(chat)}
     if chat:
         config.update({
             "web_search": "disabled",

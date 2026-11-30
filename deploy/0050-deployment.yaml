@@ -15,6 +15,8 @@ spec:
       labels:
         app: coding-agent-service
     spec:
+      serviceAccountName: coding-agent-service
+      automountServiceAccountToken: false
       containers:
         - name: coding-agent-service
           image: lingxi.image.io/kunpeng/agent/coding-agent/coding-agent-service:v0.114
@@ -42,6 +44,9 @@ spec:
               containerPort: 8000
               protocol: TCP
           volumeMounts:
+            - name: kubectl-credentials
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
             - name: claude-home
               mountPath: /var/service/coding-agent-service
         - name: codex-log-collector
@@ -61,6 +66,21 @@ spec:
               mountPath: /var/service/coding-agent-service
               readOnly: true
       volumes:
+        - name: kubectl-credentials
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
         - name: claude-home
           persistentVolumeClaim:
             claimName: coding-agent-service-pvc
