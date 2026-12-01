@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import shutil
-import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -68,25 +66,12 @@ WAIT_MESSAGES = {
 }
 
 
-def _mcp_servers(chat: bool) -> dict[str, dict[str, str | bool | list[str]]]:
-    """读取远程 MCP 配置，并在启用时注册本地 kubectl MCP。
+def _mcp_servers() -> dict[str, dict[str, str | bool | list[str]]]:
+    """读取所有已配置的远端 MCP 服务，供聊天和代码模式共同使用。
 
-    参数：
-        chat: 聊天模式仅注册已启用的 kubectl MCP。
     返回值：传入 Codex SDK 的 MCP 服务配置。
     """
     servers: dict[str, dict[str, str | bool | list[str]]] = {}
-    if os.getenv("CODEX_KUBECTL_ENABLED") == "true":
-        if shutil.which("kubectl") is None:
-            raise RuntimeError("已启用 kubectl MCP，但 PATH 中找不到 kubectl")
-        servers["kubectl"] = {
-            "enabled": True,
-            "command": sys.executable,
-            "args": [str(Path(__file__).resolve().with_name("kubectl_tool.py"))],
-            "env_vars": ["KUBECONFIG", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"],
-        }
-    if chat:
-        return servers
     for name, prefix in MCP_SERVERS.items():
         url_variable = f"{prefix}_MCP_URL"
         token_variable = f"{prefix}_MCP_TOKEN"

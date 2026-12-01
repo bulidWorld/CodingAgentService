@@ -79,19 +79,6 @@ SDK 负责 A2A 任务状态和 JSON-RPC 格式。任务完成后响应 artifact 
 
 依赖由 `pyproject.toml` 管理，也可以使用 `uv sync`。Agent Card 将服务声明为 A2A 1.0 JSON-RPC 接口。
 
-## Codex kubectl 工具
+## Kubernetes MCP 工具
 
-`coding` 和 `chat` 任务在设置 `CODEX_KUBECTL_ENABLED=true` 且服务的 `PATH` 包含 `kubectl` 时可使用 `kubectl` MCP。工具包含：
-
-| 工具 | 用途 |
-| --- | --- |
-| `api_resources` | 发现内置及自定义资源类型 |
-| `get` | 读取指定资源。省略名称和命名空间可跨命名空间列出指定类型 |
-| `describe` | 查看资源详情及相关事件 |
-| `logs` | 查看 Pod 或 Job 的容器日志，默认读取最近 100 行 |
-
-例如，可在 `coding.instruction` 中要求「列出所有命名空间的 Deployment，再查看 demo 命名空间中 web Deployment 的详情和相关事件」，也可在 `chat.message` 中直接询问「查看 demo 命名空间的 nightly Job 所有 Pod 最近 50 行日志」。`logs` 需要提供 `name` 和 `namespace`，可通过 `container` 指定容器、`previous: true` 查看上一次退出的容器日志，或通过 `kind: job` 和 `all_pods: true` 查看 Job 的所有 Pod，并标明日志来源。
-
-Kubernetes 部署清单启用该工具，并由 [0030-rbac.yaml](deploy/0030-rbac.yaml) 配置专用 ServiceAccount。应用更新后的清单前，构建并推送包含 kubectl 的镜像，将 Deployment 的服务镜像指向新版本。镜像默认使用 kubectl v1.35.0，可用构建参数 `KUBECTL_VERSION` 选择与 API Server 相差最多一个次版本的客户端。
-
-部署时由管理员应用 RBAC 清单。预先定义的 ClusterRole 通过 ClusterRoleBinding 绑定到专用 ServiceAccount，授予所有 API 组资源的 `get`、`list` 和 `watch` 权限，涵盖所有命名空间、集群级资源、CRD 和 Secret。部署使用共享的服务身份，应仅向受信任的调用者发放该部署的 `A2A_API_TOKEN`。
+远端 MCP 工具由各服务提供。`coding` 和 `chat` 任务都会注册所有配置完整的 MCP 服务，包括 PodDebugService、OperatorAgentService 和 CIBuildService；各服务地址及令牌通过对应的 `*_MCP_URL` 和 `*_MCP_TOKEN` 环境变量配置。chat 不再禁用 Codex 内置工具。工具目录及授权由对应的 MCP 服务管理，CodingAgentService 不再启动本地 kubectl stdio MCP，也不需要 kubectl 客户端或 Kubernetes 资源读取 RBAC。
