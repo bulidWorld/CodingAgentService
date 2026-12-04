@@ -71,6 +71,9 @@ def _task_fields(context: RequestContext) -> tuple[str, str | None, str | None, 
     repository = payload.get("repository") or payload.get("repo_url")
     branch = payload.get("branch")
     tag = payload.get("tag")
+    if tag is not None and not isinstance(tag, str):
+        raise TaskInputError("tag must be a string or null")
+    tag = tag.strip() or None if isinstance(tag, str) else None
     instruction = (
         payload.get("instruction")
         or payload.get("task")
@@ -86,9 +89,7 @@ def _task_fields(context: RequestContext) -> tuple[str, str | None, str | None, 
         raise TaskInputError("type='coding' requires repository (Git clone URL)")
     if not isinstance(branch, str) or not branch.strip():
         raise TaskInputError("type='coding' requires branch")
-    if not isinstance(tag, str) or not tag.strip():
-        raise TaskInputError("type='coding' requires tag")
-    return task_type, repository.strip(), branch.strip(), tag.strip(), instruction.strip(), session_id
+    return task_type, repository.strip(), branch.strip(), tag, instruction.strip(), session_id
 
 
 class AgentRouter(AgentExecutor):

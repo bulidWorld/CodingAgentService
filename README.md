@@ -48,7 +48,7 @@ curl http://localhost:8000/ \
 
 ## 提交任务
 
-使用 A2A 1.0 `SendMessage` JSON-RPC 方法。消息 `data` part 中的 `type` 为 `coding` 或 `chat`。`coding` 必须提供 `repository`、`branch`、`tag` 和 `instruction`；服务检出分支的远端最新代码，`tag` 仅作为任务信息记录，不影响检出的版本。`chat` 可只提供 `message`，不需要仓库地址。两类任务示例见 [`curl.example`](curl.example)。
+使用 A2A 1.0 `SendMessage` JSON-RPC 方法。消息 `data` part 中的 `type` 为 `coding` 或 `chat`。`coding` 必须提供 `repository`、`branch` 和 `instruction`；`tag` 可选，仅作为任务信息记录，不影响检出的版本。`chat` 可只提供 `message`，不需要仓库地址。两类任务示例见 [`curl.example`](curl.example)。
 
 在同一个 data part 中传入可选的 `sessionId`。省略或传空值会新建 Codex 会话，传入响应 artifact 的 `data.sessionId` 会续聊。旧版 Claude 会话需要省略 sessionId 开始新的 Codex 会话。普通和流式响应的字段位置见[会话示例](api/data_model_example/README.md#延续-codex-会话)。
 
@@ -81,4 +81,4 @@ SDK 负责 A2A 任务状态和 JSON-RPC 格式。任务完成后响应 artifact 
 
 ## Kubernetes MCP 工具
 
-远端 MCP 工具由各服务提供。`coding` 和 `chat` 任务都会注册所有配置完整的 MCP 服务，包括 PodDebugService、OperatorAgentService 和 CIBuildService；各服务地址及令牌通过对应的 `*_MCP_URL` 和 `*_MCP_TOKEN` 环境变量配置。chat 不再禁用 Codex 内置工具。工具目录及授权由对应的 MCP 服务管理，CodingAgentService 不再启动本地 kubectl stdio MCP，也不需要 kubectl 客户端或 Kubernetes 资源读取 RBAC。
+远端 MCP 工具由各服务提供。`coding` 和 `chat` 任务都会注册所有配置完整的 MCP 服务，包括 PodDebugService、OperatorAgentService、CIBuildService 和 AutoTestService；各服务地址及令牌通过对应的 `*_MCP_URL` 和 `*_MCP_TOKEN` 环境变量配置。chat 不再禁用 Codex 内置工具。工具目录及授权由对应的 MCP 服务管理，CodingAgentService 不再启动本地 kubectl stdio MCP，也不需要 kubectl 客户端或 Kubernetes 资源读取 RBAC。

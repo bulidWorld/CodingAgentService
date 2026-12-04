@@ -14,7 +14,7 @@ curl -sS "$A2A_URL/" \
   -H "Authorization: Bearer $A2A_API_TOKEN" \
   -d '{"jsonrpc":"2.0","id":"extended-card-1","method":"GetExtendedAgentCard","params":{}}'
 
-# SendMessage: submit a repository bug-fix task; coding requires both branch and tag.
+# SendMessage: submit a repository bug-fix task; tag is optional.
 curl -sS "$A2A_URL/" \
   -H 'Content-Type: application/json' \
   -H 'A2A-Version: 1.0' \

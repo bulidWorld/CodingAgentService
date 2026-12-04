@@ -316,7 +316,7 @@ class CodingAgent:
 
         await report_phase("validate_repository", "正在验证仓库地址和分支")
         _validate_repository(repository)
-        assert branch is not None and tag is not None
+        assert branch is not None
         if branch.startswith("-"):
             raise TaskInputError("Invalid branch name")
         await asyncio.to_thread(git, None, "check-ref-format", "--branch", branch)
