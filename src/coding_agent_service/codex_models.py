@@ -2,13 +2,6 @@
 
 from dataclasses import dataclass
 
-MCP_SERVERS = {
-    "operator-agent-service": "OPERATOR_AGENT_SERVICE",
-    "pod-debug-service": "POD_DEBUG_SERVICE",
-    "ci-build-service": "CI_BUILD_SERVICE",
-    "auto-test-service": "AUTO_TEST_SERVICE",
-}
-
 
 @dataclass(frozen=True)
 class CodexResult:

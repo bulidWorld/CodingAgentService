@@ -124,7 +124,7 @@
         },
         "toolName": {
           "type": "string",
-          "description": "Tool name, when supplied by the SDK."
+          "description": "工具名称。MCP 工具使用 Codex SDK 提供的具体工具名（例如 Read），其他工具使用对应的工具类型名。"
         },
         "arguments": {
           "$ref": "./a2a.json#/$defs/Value",

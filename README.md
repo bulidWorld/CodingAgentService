@@ -81,4 +81,4 @@ SDK 负责 A2A 任务状态和 JSON-RPC 格式。任务完成后响应 artifact 
 
 ## Kubernetes MCP 工具
 
-远端 MCP 工具由各服务提供。`coding` 和 `chat` 任务都会注册所有配置完整的 MCP 服务，包括 PodDebugService、OperatorAgentService、CIBuildService 和 AutoTestService；各服务地址及令牌通过对应的 `*_MCP_URL` 和 `*_MCP_TOKEN` 环境变量配置。chat 不再禁用 Codex 内置工具。工具目录及授权由对应的 MCP 服务管理，CodingAgentService 不再启动本地 kubectl stdio MCP，也不需要 kubectl 客户端或 Kubernetes 资源读取 RBAC。
+远端 MCP 工具由各服务提供。`coding` 和 `chat` 都从 Kubernetes Secret `coding-agent-mcp-secret` 挂载的 `mcp-secret.yaml` 读取服务配置，结构为服务名到 `transport`、`url` 和 `headers` 的映射。新增服务只需在该文件中增加配置项，无需修改代码；文件内容也可以使用 JSON 格式。配置文件路径可通过 `MCP_CONFIG_PATH` 覆盖。每次任务开始时，服务会读取配置、通过 `tools/list` 记录可用工具名称，并把同一配置传给 Codex SDK。chat 不再禁用 Codex 内置工具。工具目录及授权由对应的 MCP 服务管理，CodingAgentService 不再启动本地 kubectl stdio MCP，也不需要 Kubernetes 资源读取 RBAC。

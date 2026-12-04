@@ -10,12 +10,14 @@ import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+import httpx
+import yaml
 from a2a.server.tasks import TaskUpdater
 from a2a.types import Message, Role, TaskState
 
 from coding_agent_service.errors import TaskInputError
 from coding_agent_service.codex_executor import execute_codex
-from coding_agent_service.codex_models import CodexResult, MCP_SERVERS
+from coding_agent_service.codex_models import CodexResult
 from a2a.helpers import new_data_part
 
 logger = logging.getLogger(__name__)
@@ -66,29 +68,154 @@ WAIT_MESSAGES = {
 }
 
 
-def _mcp_servers() -> dict[str, dict[str, str | bool | list[str]]]:
-    """读取所有已配置的远端 MCP 服务，供聊天和代码模式共同使用。
+async def _mcp_servers() -> dict[str, dict[str, object]]:
+    """从 Secret 挂载的 YAML 文件读取 MCP 服务并记录服务公开的工具目录。
 
-    返回值：传入 Codex SDK 的 MCP 服务配置。
+    返回值：传入 Codex SDK 的 MCP 服务配置；文件不存在时返回空字典。
     """
-    servers: dict[str, dict[str, str | bool | list[str]]] = {}
-    for name, prefix in MCP_SERVERS.items():
-        url_variable = f"{prefix}_MCP_URL"
-        token_variable = f"{prefix}_MCP_TOKEN"
-        url = os.getenv(url_variable)
-        if url and os.getenv(token_variable):
-            servers[name] = {"enabled": True, "url": url, "bearer_token_env_var": token_variable}
-            logger.info(
-                "MCP server configured",
-                extra={"log_type": "llm", "event": "mcp_configuration", "server": name, "status": "configured"},
-            )
-        else:
+    config_path = Path(os.getenv("MCP_CONFIG_PATH", "/var/run/secrets/coding-agent/mcp-secret.yaml"))
+    if not config_path.is_file():
+        logger.warning(
+            "MCP configuration file not found",
+            extra={"log_type": "llm", "event": "mcp_configuration_missing", "detail": str(config_path)},
+        )
+        return {}
+    raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    if raw_config is None:
+        return {}
+    if not isinstance(raw_config, dict):
+        raise ValueError("MCP configuration must be a mapping of server names to server settings")
+
+    servers: dict[str, dict[str, object]] = {}
+    for name, settings in raw_config.items():
+        # 每个 MCP 服务直接透传 Codex 配置结构，添加服务只需更新挂载的 YAML 文件。
+        headers = settings.get("headers", {}) if isinstance(settings, dict) else None
+        if (not isinstance(name, str) or not isinstance(settings, dict)
+                or not isinstance(settings.get("url"), str)
+                or not isinstance(settings.get("transport"), str)
+                or not isinstance(headers, dict)
+                or not all(isinstance(key, str) and isinstance(value, str) for key, value in headers.items())):
             logger.warning(
-                "MCP server configuration is incomplete",
-                extra={"log_type": "llm", "event": "mcp_configuration", "server": name,
-                       "url_variable": url_variable, "token_variable": token_variable},
+                "Invalid MCP server configuration",
+                extra={"log_type": "llm", "event": "mcp_configuration_invalid", "server": str(name)},
             )
+            continue
+        servers[name] = settings
+        logger.info(
+            "MCP server configured",
+            extra={"log_type": "llm", "event": "mcp_configuration", "server": name, "status": "configured"},
+        )
+    await _log_mcp_tools(servers)
     return servers
+
+
+async def _log_mcp_tools(servers: dict[str, dict[str, object]]) -> None:
+    """通过 MCP tools/list 查询每个服务公开的工具，并逐项写入 INFO 日志。
+
+    参数：
+        servers: 已完成基础格式校验的 MCP 服务参数。
+    返回值：无；查询失败时记录 warning，不影响 Codex 后续连接服务。
+    """
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for server_name, config in servers.items():
+            if config.get("transport") != "streamable_http":
+                continue
+            url = str(config["url"])
+            configured_headers = config.get("headers", {})
+            if not isinstance(configured_headers, dict):
+                continue
+            headers = {
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+                **{str(key): str(value) for key, value in configured_headers.items()},
+            }
+            try:
+                initialize = await client.post(
+                    url,
+                    headers=headers,
+                    json={
+                        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": {},
+                            "clientInfo": {"name": "coding-agent-service", "version": "0.1.0"},
+                        },
+                    },
+                )
+                initialize.raise_for_status()
+                initialize_payload = _parse_mcp_jsonrpc_response(initialize, expected_id=1)
+                negotiated_version = initialize_payload.get("result", {})
+                if not isinstance(negotiated_version, dict) or not negotiated_version.get("protocolVersion"):
+                    raise ValueError("MCP initialize response did not provide protocolVersion")
+                session_id = initialize.headers.get("Mcp-Session-Id")
+                if session_id:
+                    headers["Mcp-Session-Id"] = session_id
+                headers["MCP-Protocol-Version"] = str(negotiated_version["protocolVersion"])
+                await client.post(
+                    url,
+                    headers=headers,
+                    json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                )
+                response = await client.post(
+                    url,
+                    headers=headers,
+                    json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                )
+                response.raise_for_status()
+                payload = _parse_mcp_jsonrpc_response(response, expected_id=2)
+                result = payload.get("result")
+                tools = result.get("tools", []) if isinstance(result, dict) else []
+                if not isinstance(tools, list):
+                    raise ValueError("MCP tools/list result must contain a tools array")
+                logger.info(
+                    "MCP tools listed",
+                    extra={"log_type": "llm", "event": "mcp_tools_listed", "server": server_name,
+                           "tool_count": len(tools)},
+                )
+                for tool in tools:
+                    if isinstance(tool, dict) and tool.get("name"):
+                        logger.info(
+                            "MCP tool listed",
+                            extra={"log_type": "llm", "event": "mcp_tool_listed", "server": server_name,
+                                   "tool_name": tool["name"]},
+                        )
+            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                logger.warning(
+                    "Failed to list MCP tools",
+                    extra={"log_type": "llm", "event": "mcp_tools_list_failed", "server": server_name,
+                           "detail": str(exc)},
+                )
+
+
+def _parse_mcp_jsonrpc_response(
+    response: httpx.Response,
+    *,
+    expected_id: int,
+) -> dict[str, object]:
+    """从 JSON 或 SSE 格式的 MCP HTTP 响应中提取 JSON-RPC 对象。
+
+    参数：
+        response: MCP 服务对 tools/list 的 HTTP 响应。
+        expected_id: 此次 JSON-RPC 请求使用的 id。
+    返回值：JSON-RPC 响应对象；无法解析时抛出 ValueError。
+    """
+    if "text/event-stream" not in response.headers.get("content-type", ""):
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError("MCP JSON-RPC response must be an object")
+    else:
+        payload = None
+        for line in response.text.splitlines():
+            if line.startswith("data:"):
+                event_payload = httpx.Response(200, content=line[5:].strip()).json()
+                if isinstance(event_payload, dict) and event_payload.get("id") == expected_id:
+                    payload = event_payload
+                    break
+    if not isinstance(payload, dict) or payload.get("id") != expected_id:
+        raise ValueError("MCP response did not contain expected JSON-RPC result")
+    if payload.get("error") is not None:
+        raise ValueError(f"MCP JSON-RPC error: {payload['error']}")
+    return payload
 
 
 async def run_codex(

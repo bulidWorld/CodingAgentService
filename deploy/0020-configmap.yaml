@@ -15,7 +15,3 @@ data:
   CODEX_SERVICE_TIER: default
   ALLOWED_GIT_HOSTS: 192.168.100.147
   PUBLIC_BASE_URL: https://192.168.100.147
-  OPERATOR_AGENT_SERVICE_MCP_URL: http://operator-agent-service.monitoring.svc.cluster.local/api/v1/mcp
-  POD_DEBUG_SERVICE_MCP_URL: http://pod-debug-service.pod-debug.svc.cluster.local:8000/api/v1/mcp
-  CI_BUILD_SERVICE_MCP_URL: http://192.168.100.147:10025/api/v1/mcp
-  AUTO_TEST_SERVICE_MCP_URL: http://auto-test-service.auto-test-app.svc.cluster.local/api/v1/mcp

@@ -9,6 +9,7 @@ description = "A2A service that fixes repository bugs with Codex SDK"
 requires-python = ">=3.11"
 dependencies = [
     "a2a-sdk[http-server]>=1.0,<2.0",
+    "httpx>=0.27,<1.0",
     "openai-codex==0.172.0",
     "python-dotenv>=1.0",
     "PyYAML>=6.0",

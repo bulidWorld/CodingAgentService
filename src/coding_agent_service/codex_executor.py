@@ -246,7 +246,16 @@ class CodexEventHandler:
         if status == "started":
             self.tool_started[item.id] = now
         began = self.tool_started.pop(item.id, None) if status == "completed" else None
-        tool_name = item.tool if isinstance(item, McpToolCallThreadItem) else item.type
+        # MCP item 的 type 固定为 mcpToolCall，面向客户端的名称应取具体 tool 字段。
+        # 按 SDK 的判别字段读取，避免 item 包装类型变化时把通用类型名发给客户端。
+        tool_name = getattr(item, "tool", None) if item.type == "mcpToolCall" else item.type
+        if status == "started" and item.type == "mcpToolCall":
+            logger.info(
+                "MCP tool call started",
+                extra={**self.turn_context, "log_type": "llm", "event": "mcp_tool_call_started",
+                       "tool_name": tool_name, "server": getattr(item, "server", None),
+                       "tool_use_id": item.id},
+            )
         status_detail = getattr(getattr(item, "status", None), "value", None)
         exit_code = item.exit_code if isinstance(item, CommandExecutionThreadItem) else None
         logger.info(
@@ -323,7 +332,7 @@ async def execute_codex(
     publish_progress: Callable[..., Awaitable[None]],
     publish_response_data: Callable[[dict[str, object]], Awaitable[None]],
     set_last_event_method: Callable[[str], None],
-    get_mcp_servers: Callable[[], dict[str, dict[str, str | bool | list[str]]]],
+    get_mcp_servers: Callable[[], Awaitable[dict[str, dict[str, object]]]],
 ) -> tuple[CodexResult, list[Path]]:
     """建立 Codex 会话、执行 turn，并收集结果和 Markdown 文件。
 
@@ -359,7 +368,7 @@ async def execute_codex(
             raise TaskInputError("续聊必须使用原来的任务类型、仓库和分支")
         thread_id = saved["thread_id"]
 
-    config = {"mcp_servers": get_mcp_servers()}
+    config = {"mcp_servers": await get_mcp_servers()}
     logger.info(
         "Codex runtime configuration prepared",
         extra={**log_context, "event": "sdk_options_prepared", "model": os.getenv("CODEX_MODEL"),

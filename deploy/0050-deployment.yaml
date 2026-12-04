@@ -39,6 +39,9 @@ spec:
                 name: coding-agent-service-config
             - secretRef:
                 name: coding-agent-service-secret
+          env:
+            - name: MCP_CONFIG_PATH
+              value: /var/run/secrets/coding-agent/mcp-secret.yaml
           ports:
             - name: http
               containerPort: 8000
@@ -46,6 +49,9 @@ spec:
           volumeMounts:
             - name: claude-home
               mountPath: /var/service/coding-agent-service
+            - name: mcp-config
+              mountPath: /var/run/secrets/coding-agent
+              readOnly: true
         - name: codex-log-collector
           image: lingxi.image.io/kunpeng/agent/coding-agent/codex-log-collector:v0.119
           imagePullPolicy: IfNotPresent
@@ -63,6 +69,9 @@ spec:
               mountPath: /var/service/coding-agent-service
               readOnly: true
       volumes:
+        - name: mcp-config
+          secret:
+            secretName: coding-agent-mcp-secret
         - name: claude-home
           persistentVolumeClaim:
             claimName: coding-agent-service-pvc

@@ -25,6 +25,8 @@ Schema 的请求/响应边界通过模型名和 `description` 标注：`CodingAg
 
 响应消息使用 `CodingAgentResponseMessagePart`，其 `data` 符合 `CodingAgentResponsePartData`。流式响应中的 `MESSAGE`、`TOOL_EXECUTION_START` 和 `TOOL_EXECUTION_END` 放在 `statusUpdate.status.message.parts[].data`；`artifactUpdate.artifact.parts[]` 只承载附件内容。`data.type` 用于区分三类事件。工具事件可带 `toolCallId`、`toolName`、`arguments`、`result`、`status`、`exitCode` 或 `error`；Codex SDK 未提供的字段可以省略。同一次工具调用的开始和结束事件使用 Codex item 的同一个 ID 作为 `toolCallId`。会话 ID 通过完成状态的 `MESSAGE` 事件中的 `sessionId` 返回。普通文本响应仍可使用 A2A 的 `text` part。
 
+MCP 工具事件的 `toolName` 使用 SDK 提供的具体工具名称，例如 `Read`；`mcpToolCall` 是事件类型，不应作为 MCP 工具名称返回。非 MCP 工具则使用对应的工具类型名称，例如 `commandExecution`。
+
 例如，工具开始执行时可以这样表示：
 
 ```json

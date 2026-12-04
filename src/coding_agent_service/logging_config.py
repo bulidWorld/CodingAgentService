@@ -24,7 +24,7 @@ class JsonFormatter(logging.Formatter):
             "server", "turn", "is_error", "num_turns", "cost_usd", "usage", "mode", "resume",
             "max_turns", "message_count", "tool_call_count", "subtype", "status_detail", "detail",
             "workspace", "branch", "tag", "ref", "is_tag", "phase", "git_command",
-            "mcp_server_count", "thread_id", "item_id", "commit_sha", "file_count",
+            "mcp_server_count", "tool_count", "thread_id", "item_id", "commit_sha", "file_count",
             "plan_statuses", "will_retry", "url_variable", "token_variable", "exit_code", "artifact_filename",
         ):
             value = getattr(record, key, None)
