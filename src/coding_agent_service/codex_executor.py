@@ -363,10 +363,25 @@ async def execute_codex(
         try:
             saved = json.loads(session_file.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            raise TaskInputError("找不到 Codex 会话，请省略 sessionId 创建新会话") from None
-        if saved["scope"] != scope:
-            raise TaskInputError("续聊必须使用原来的任务类型、仓库和分支")
-        thread_id = saved["thread_id"]
+            resume = False
+            logger.warning(
+                "Requested Codex session was not found; creating a new thread with the same session ID",
+                extra={**log_context, "log_type": "business", "event": "session_created",
+                       "session_id": session_id},
+            )
+        else:
+            if saved["scope"] != scope:
+                raise TaskInputError("续聊必须使用原来的任务类型、仓库和分支")
+            thread_id = saved["thread_id"]
+            logger.warning(
+                "Reusing Codex session",
+                extra={**log_context, "log_type": "business", "event": "session_reused", "session_id": session_id},
+            )
+    else:
+        logger.warning(
+            "Created new Codex session",
+            extra={**log_context, "log_type": "business", "event": "session_created", "session_id": session_id},
+        )
 
     config = {"mcp_servers": await get_mcp_servers()}
     logger.info(

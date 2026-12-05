@@ -186,7 +186,7 @@ class AgentRouter(AgentExecutor):
             await updater.add_artifact(parts=[new_text_part(f"任务失败：{exc}")])
             await publish_status_data(
                 updater,
-                {"type": "MESSAGE", "text": "智能体任务失败"},
+                {"type": "MESSAGE", "text": f"智能体任务失败：{exc}"},
                 state=TaskState.TASK_STATE_FAILED,
             )
         finally:
