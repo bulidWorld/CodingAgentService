@@ -13,7 +13,7 @@ pip install -e .
 cp ".env copy.example" .env
 ```
 
-设置至少 24 个字符的 `A2A_API_TOKEN`，并配置 `CODEX_GATEWAY_API_KEY`。示例使用 `CODEX_GATEWAY_BASE_URL=http://192.168.100.133:8787/v1`、模型 `gpt-6.2-sol`、推理力度 `low` 和服务层级 `default`，通过 HTTP 调用网关的 Responses API。若直接连接 OpenAI，省略 `CODEX_GATEWAY_BASE_URL` 并提供 `OPENAI_API_KEY` 或已登录的 Codex 凭据。Kubernetes 部署时，将有效客户端密钥注入 `coding-agent-service-secret` 的 `CODEX_GATEWAY_API_KEY`。私有 Forge HTTP(S) 仓库可通过服务环境变量 `FORGE_GIT_USERNAME` 和 `FORGE_GIT_TOKEN` 认证，仓库主机须列入 `ALLOWED_GIT_HOSTS`。SSH 仓库使用服务运行环境中的 SSH key。
+设置至少 24 个字符的 `A2A_API_TOKEN`，并配置 `CODEX_GATEWAY_API_KEY`。示例使用 `CODEX_GATEWAY_BASE_URL=http://192.168.100.133:8787/v1`、模型 `gpt-6.2-sol`、推理力度 `low` 和服务层级 `default`，通过 HTTP 调用网关的 Responses API。若直接连接 OpenAI，省略 `CODEX_GATEWAY_BASE_URL` 并提供 `OPENAI_API_KEY` 或已登录的 Codex 凭据。Kubernetes 部署时，将有效客户端密钥注入 `coding-agent-service-secret` 的 `CODEX_GATEWAY_API_KEY`。私有 Forge HTTP(S) 仓库可通过服务环境变量 `FORGE_GIT_USERNAME` 和 `FORGE_GIT_TOKEN` 认证，仓库主机须列入 `ALLOWED_GIT_HOSTS`；同一 token 也用于创建 PR/MR。SSH 仓库使用服务运行环境中的 SSH key。GitHub 仓库默认识别为 GitHub，其他主机默认按 Forgejo 处理；GitLab 可通过 `FORGE_PROVIDER=gitlab` 指定，也可使用 `FORGE_PROVIDER` 显式选择 `github`、`gitlab` 或 `forgejo`。
 
 加载 `.env` 可使用 `python-dotenv`，或由 systemd、容器编排平台等注入环境变量。然后启动：
 
@@ -42,7 +42,7 @@ curl http://localhost:8000/ \
 
 公开卡片声明支持 `extendedAgentCard`；扩展卡片额外描述了使用服务端 Git 凭据访问私有仓库的能力。能力描述来自 YAML 配置，并由 A2A SDK 提供的请求处理器通过 RPC 返回。
 
-启动前设置 `PROJECTS_ROOT` 和 `WORKSPACE_ROOT`。Coding 请求按 `repository` 地址映射到 `PROJECTS_ROOT/<仓库名>-<地址哈希>`，这个目录既是下载后的仓库根目录，也是 Codex 工作空间；同一仓库的任务复用该目录，并在任务开始时同步请求的分支。`WORKSPACE_ROOT` 用于 chat 工作目录。`CODEX_HOME` 存放 Codex 会话历史及服务的 sessionId 映射，生产环境应挂载持久卷。Docker 镜像已设置这三个目录。其他常用配置包括 `PUBLIC_BASE_URL`、`MAX_CONCURRENT_TASKS`、`CODEX_MODEL`、`CODEX_REASONING_EFFORT`、`CODEX_SERVICE_TIER`、`GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL` 和 `ALLOWED_GIT_HOSTS`。
+启动前设置 `PROJECTS_ROOT` 和 `WORKSPACE_ROOT`。Coding 请求按 `repository` 地址映射到 `PROJECTS_ROOT/<仓库名>-<地址哈希>`，这个目录既是下载后的仓库根目录，也是 Codex 工作空间；任务从请求指定的分支创建 `feature/...` 分支，完成后提交、推送并创建目标分支为请求指定分支的 PR/MR。`WORKSPACE_ROOT` 用于 chat 工作目录。`CODEX_HOME` 存放 Codex 会话历史及服务的 sessionId 映射，生产环境应挂载持久卷。Docker 镜像已设置这三个目录。其他常用配置包括 `PUBLIC_BASE_URL`、`MAX_CONCURRENT_TASKS`、`CODEX_MODEL`、`CODEX_REASONING_EFFORT`、`CODEX_SERVICE_TIER`、`GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL` 和 `ALLOWED_GIT_HOSTS`。
 
 `ALLOWED_GIT_HOSTS` 使用逗号分隔的主机名或 IP 地址，不包含协议和端口。私有 IP 仓库只有在该变量中显式列出主机 IP 才允许访问；例如 `http://192.168.100.147:3000/owner/repo.git` 对应配置 `ALLOWED_GIT_HOSTS=192.168.100.147`。
 

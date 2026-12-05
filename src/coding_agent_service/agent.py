@@ -177,7 +177,12 @@ class AgentRouter(AgentExecutor):
                 state=TaskState.TASK_STATE_CANCELED,
             )
         except Exception as exc:
-            logger.exception("Agent task failed", extra={"log_type": "exception", "task_id": task.id})
+            logger.exception("Agent task failed", extra={"log_type": "exception", "task_id": task.id,
+                "event": "task_failed", "task_type": task_type if "task_type" in locals() else "unknown",
+                "branch": branch if "branch" in locals() else None,
+                "tag": tag if "tag" in locals() else None,
+                "workspace": str(workdir) if "workdir" in locals() else None,
+                "status_detail": type(exc).__name__})
             await updater.add_artifact(parts=[new_text_part(f"任务失败：{exc}")])
             await publish_status_data(
                 updater,

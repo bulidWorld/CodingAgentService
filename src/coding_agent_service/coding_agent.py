@@ -7,13 +7,11 @@ import ipaddress
 import logging
 import os
 import re
-import subprocess
 import time
-import random
 import uuid
 from functools import partial
 from pathlib import Path
-from urllib.parse import unquote, urlparse, urlsplit
+from urllib.parse import urlparse, urlsplit
 
 from a2a.server.tasks import TaskUpdater
 from a2a.types import Artifact, Part, TaskArtifactUpdateEvent, TaskState
@@ -21,49 +19,9 @@ from a2a.helpers import new_text_part
 
 from coding_agent_service.codex_client import publish_status_data, publish_status_message, run_codex
 from coding_agent_service.errors import TaskInputError
+from coding_agent_service.git_push import _git, _git_with_retry, commit_push_and_create_pr, create_feature_branch
 
 logger = logging.getLogger(__name__)
-
-
-def _git_with_retry(
-    cwd: Path | None, *args: str, task_id: str, attempts: int = 3, timeout: int = 180,
-    repository: str = "",
-) -> str:
-    """对 Git 远端瞬时网络错误做有限重试。
-
-    参数：
-        cwd: Git 命令的工作目录。
-        *args: 传给 Git 的命令和参数。
-        task_id: 用于关联日志的任务标识。
-        attempts: 最大尝试次数。
-        timeout: 单次命令超时秒数。
-        repository: 用于限定凭证作用域的仓库地址。
-    返回值：成功时的 Git 标准输出。
-    """
-    for attempt in range(1, attempts + 1):
-        try:
-            return _git(cwd, *args, task_id=task_id, timeout=timeout, repository=repository)
-        except RuntimeError as exc:
-            detail = str(exc).lower()
-            transient = any(
-                marker in detail
-                for marker in (
-                    "gnutls recv error", "connection reset", "connection timed out",
-                    "could not resolve host", "failed to connect", "remote end hung up",
-                    "the tls connection was non-properly terminated",
-                )
-            )
-            if not transient or attempt == attempts:
-                raise
-            delay = min(2 ** (attempt - 1) + random.random(), 8)
-            logger.warning(
-                "Transient Git network error; retrying",
-                extra={"log_type": "business", "task_id": task_id,
-                       "git_command": args[0], "attempt": attempt,
-                       "next_attempt": attempt + 1, "retry_delay_seconds": round(delay, 2)},
-            )
-            time.sleep(delay)
-    raise RuntimeError("Git retry exhausted")
 
 
 def _markdown_description(content: str, filename: str) -> str:
@@ -141,65 +99,6 @@ def _validate_repository(repository: str) -> None:
         raise TaskInputError("Private and local IP addresses are not allowed as repository hosts")
     if allowed_hosts and normalized_hostname not in allowed_hosts:
         raise TaskInputError(f"Git host is not allowed: {hostname}")
-
-
-def _git(
-    cwd: Path | None, *args: str, task_id: str, timeout: int = 180, repository: str = "",
-) -> str:
-    """运行非交互 Git 命令并记录步骤耗时。
-
-    参数：
-        cwd: Git 命令的工作目录。
-        *args: 传给 Git 的命令和参数。
-        task_id: 用于关联日志的任务标识。
-        timeout: 命令超时秒数。
-        repository: 用于限定凭证作用域的仓库地址。
-    返回值：Git 标准输出，去除首尾空白。
-    """
-    command = "commit" if args[0] == "-c" else args[0]
-    context = {"log_type": "business", "task_id": task_id, "git_command": command}
-    started = time.monotonic()
-    logger.info("Git command started", extra={**context, "event": "git_command_started"})
-    status = "failed"
-    try:
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-        git_options = []
-        allowed_hosts = {host.strip().lower() for host in env.get("ALLOWED_GIT_HOSTS", "").split(",")}
-        remote = urlsplit(repository) if repository else None
-        if (
-            remote and remote.scheme in {"http", "https"} and remote.hostname in allowed_hosts
-            and env.get("FORGE_GIT_USERNAME") and env.get("FORGE_GIT_TOKEN")
-        ):
-            # 凭证仅提供给允许的仓库主机，辅助程序只响应读取请求。
-            helper = (
-                '!f() { if [ "$1" = get ]; then '
-                'printf "username=%s\\npassword=%s\\n" "$FORGE_GIT_USERNAME" "$FORGE_GIT_TOKEN"; '
-                'fi; }; f'
-            )
-            key = f"credential.{remote.scheme}://{remote.netloc}.helper"
-            git_options.extend(("-c", f"{key}=", "-c", f"{key}={helper}"))
-        result = subprocess.run(
-            ["git", *git_options, *args],
-            cwd=cwd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=env,
-        )
-        if result.returncode:
-            detail = (result.stderr or result.stdout).strip()
-            if token := env.get("FORGE_GIT_TOKEN"):
-                detail = detail.replace(token, "[redacted]")
-            raise RuntimeError(f"git {command} failed: {detail[-3000:]}")
-        status = "completed"
-        return result.stdout.strip()
-    finally:
-        logger.info(
-            "Git command ended",
-            extra={**context, "event": "git_command_ended", "status": status,
-                   "duration_ms": round((time.monotonic() - started) * 1000, 2)},
-        )
 
 
 def _clone_repository(repository: str, branch: str, tag: str, destination: Path, *, task_id: str) -> None:
@@ -321,8 +220,13 @@ class CodingAgent:
             raise TaskInputError("Invalid branch name")
         await asyncio.to_thread(git, None, "check-ref-format", "--branch", branch)
 
-        await report_phase("prepare_repository", f"正在同步仓库分支 {branch}")
-        await asyncio.to_thread(_clone_repository, repository, branch, tag, workdir, task_id=updater.task_id)
+        source_branch = branch
+        await report_phase("prepare_repository", f"正在同步仓库分支 {source_branch}")
+        await asyncio.to_thread(_clone_repository, repository, source_branch, tag, workdir, task_id=updater.task_id)
+        branch = await asyncio.to_thread(
+            create_feature_branch, workdir, source_branch, updater.task_id, instruction
+        )
+        context["branch"] = branch
         if cancel_event.is_set():
             raise asyncio.CancelledError
         await report_phase("codex_request", "仓库已就绪，开始执行 Codex 任务")
@@ -365,9 +269,12 @@ class CodingAgent:
             return workdir
 
         await report_phase("stage_changes", "正在暂存文件变更")
-        await asyncio.to_thread(git, workdir, "add", "--all")
-        staged = await asyncio.to_thread(git, workdir, "diff", "--cached", "--name-only")
-        if not staged:
+        await report_phase("commit_changes", "正在提交并推送功能分支")
+        commit_sha, changed_files, pr_url = await asyncio.to_thread(
+            commit_push_and_create_pr, workdir, repository, branch, source_branch, instruction,
+            updater.task_id, instruction,
+        )
+        if not commit_sha:
             await publish_status_data(
                 updater,
                 {"type": "MESSAGE", "text": "工作区存在变更，但没有可提交的暂存内容"},
@@ -375,43 +282,15 @@ class CodingAgent:
             )
             return workdir
 
-        # 通过单次 git -c 设置提交身份，不修改工作区的持久配置。
-        author = os.getenv("GIT_AUTHOR_NAME", "Coding Agent")
-        email = os.getenv("GIT_AUTHOR_EMAIL", "coding-agent@example.invalid")
-        prefix = os.getenv("GIT_COMMIT_PREFIX", "fix")
-        commit_title = re.sub(r"\s+", " ", instruction).strip()[:65] or "fix bug"
-        changed_files = staged.splitlines()
         await report_phase(
-            "commit_changes", f"正在本地提交 {len(changed_files)} 个变更文件",
-            file_count=len(changed_files),
+            "publish_results", "提交已推送并创建 Pull Request，正在发布任务结果",
+            notify=False, commit_sha=commit_sha, pr_url=pr_url,
         )
-        await asyncio.to_thread(
-            git,
-            workdir,
-            "-c",
-            f"user.name={author}",
-            "-c",
-            f"user.email={email}",
-            "commit",
-            "-m",
-            f"{prefix}: {commit_title}",
-        )
-        commit_sha = await asyncio.to_thread(git, workdir, "rev-parse", "HEAD")
-        # 使用已校验的仓库地址和完整分支引用，避免推送其他引用。
-        await report_phase("push_changes", f"正在推送提交到分支 {branch}", commit_sha=commit_sha)
-        await asyncio.to_thread(
-            _git_with_retry, workdir, "push", repository, f"{commit_sha}:refs/heads/{branch}",
-            task_id=updater.task_id, repository=repository,
-        )
-        await report_phase(
-            "publish_results", "提交已推送，正在发布任务结果",
-            notify=False, commit_sha=commit_sha,
-        )
-        summary = result.text or "代码修改已完成，提交已推送。"
+        summary = result.text or "代码修改已完成，提交已推送并创建 Pull Request。"
         for path, content in markdown_contents:
             await _add_markdown_artifact(updater, path, content)
         status_message = (
-            f"{summary}\n\n分支：{branch}\nTag：{tag}\nCommit：{commit_sha}\n修改文件：\n"
+            f"{summary}\n\n分支：{branch}\nTag：{tag}\nCommit：{commit_sha}\nPull Request：{pr_url}\n修改文件：\n"
             + "\n".join(f"- {name}" for name in changed_files)
         )
         await publish_status_data(
