@@ -19,7 +19,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: coding-agent-service
-          image: lingxi.image.io/kunpeng/agent/coding-agent/coding-agent-service:v0.114
+          image: lingxi.image.io/kunpeng/agent/coding-agent/coding-agent-service:0.1.7
           imagePullPolicy: IfNotPresent
           securityContext:
             capabilities:

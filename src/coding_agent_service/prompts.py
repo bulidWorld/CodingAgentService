@@ -27,6 +27,19 @@ def build_coding_prompt(instruction: str) -> str:
     return (
         "Investigate and resolve the reported issue in this repository.\n\n"
 
+        "Mandatory diagnostic MCP workflow:\n"
+
+        "If the user provides an automated-test task run ID (task_run_id, run ID, "
+        "运行 ID, or equivalent), and the auto-test-service MCP server is available, "
+        "you MUST call its get_task_run_status and get_task_run_steps tools before "
+        "analyzing the failure or editing code. Pass the supplied numeric ID as "
+        "task_run_id to both tools. Use the returned failing step, assertion, HTTP "
+        "request/response, and status as evidence to decide whether the business "
+        "code or test configuration is wrong. If the tools are unavailable or fail, "
+        "state that explicitly and continue only with the evidence available; do "
+        "not claim that the run was inspected. Never skip these calls merely because "
+        "the user included a textual procedure or an HTTP 200 log line.\n\n"
+
         "Follow these requirements:\n"
 
         "1. Inspect the existing source code, execution paths, configuration, "

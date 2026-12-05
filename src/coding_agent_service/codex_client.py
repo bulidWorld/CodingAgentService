@@ -87,8 +87,9 @@ async def _mcp_servers() -> dict[str, dict[str, object]]:
         raise ValueError("MCP configuration must be a mapping of server names to server settings")
 
     servers: dict[str, dict[str, object]] = {}
+    tool_listing_servers: dict[str, dict[str, object]] = {}
     for name, settings in raw_config.items():
-        # 每个 MCP 服务直接透传 Codex 配置结构，添加服务只需更新挂载的 YAML 文件。
+        # Secret 使用服务侧字段；这里转换成 Codex 远程 MCP 配置字段。
         headers = settings.get("headers", {}) if isinstance(settings, dict) else None
         if (not isinstance(name, str) or not isinstance(settings, dict)
                 or not isinstance(settings.get("url"), str)
@@ -100,12 +101,20 @@ async def _mcp_servers() -> dict[str, dict[str, object]]:
                 extra={"log_type": "llm", "event": "mcp_configuration_invalid", "server": str(name)},
             )
             continue
-        servers[name] = settings
+        # Codex CLI 使用 http_headers，不能直接识别服务配置中的 headers/transport。
+        codex_settings = {
+            key: value for key, value in settings.items()
+            if key not in {"transport", "headers"}
+        }
+        if headers:
+            codex_settings["http_headers"] = headers
+        servers[name] = codex_settings
+        tool_listing_servers[name] = settings
         logger.info(
             "MCP server configured",
             extra={"log_type": "llm", "event": "mcp_configuration", "server": name, "status": "configured"},
         )
-    await _log_mcp_tools(servers)
+    await _log_mcp_tools(tool_listing_servers)
     return servers
 
 
