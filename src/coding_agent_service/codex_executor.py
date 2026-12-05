@@ -248,7 +248,7 @@ class CodexEventHandler:
         began = self.tool_started.pop(item.id, None) if status == "completed" else None
         # MCP item 的 type 固定为 mcpToolCall，面向客户端的名称应取具体 tool 字段。
         # 按 SDK 的判别字段读取，避免 item 包装类型变化时把通用类型名发给客户端。
-        tool_name = getattr(item, "tool", None) if item.type == "mcpToolCall" else item.type
+        tool_name = getattr(item, "tool", None)
         if status == "started" and item.type == "mcpToolCall":
             logger.info(
                 "MCP tool call started",
