@@ -18,6 +18,7 @@ from a2a.types import Artifact, Part, TaskArtifactUpdateEvent, TaskState
 from a2a.helpers import new_text_part
 
 from coding_agent_service.codex_client import publish_status_data, publish_status_message, run_codex
+from coding_agent_service.codex_executor import get_session_scope
 from coding_agent_service.errors import TaskInputError
 from coding_agent_service.git_push import _git, _git_with_retry, commit_push_and_create_pr, create_feature_branch
 
@@ -222,10 +223,37 @@ class CodingAgent:
 
         source_branch = branch
         await report_phase("prepare_repository", f"正在同步仓库分支 {source_branch}")
-        await asyncio.to_thread(_clone_repository, repository, source_branch, tag, workdir, task_id=updater.task_id)
-        branch = await asyncio.to_thread(
-            create_feature_branch, workdir, source_branch, updater.task_id, instruction
-        )
+        saved_scope = get_session_scope(session_id) if resume else None
+        if saved_scope is not None:
+            # 续聊复用原工作树和功能分支，避免重新检出源分支覆盖未提交的会话改动。
+            saved_branch = saved_scope.get("branch")
+            saved_source_branch = saved_scope.get("source_branch")
+            if (saved_scope.get("mode") != "coding"
+                    or saved_scope.get("cwd") != str(workdir.resolve())
+                    or (saved_source_branch is not None and saved_source_branch != source_branch)
+                    or not isinstance(saved_branch, str)):
+                raise TaskInputError("续聊必须使用原来的任务类型、仓库和分支")
+            if not (workdir / ".git").exists():
+                raise TaskInputError("续聊对应的仓库工作区不存在，请使用新的 sessionId")
+            existing_remote = await asyncio.to_thread(
+                git, workdir, "remote", "get-url", "origin", repository=repository,
+            )
+            if (existing_remote.rstrip("/").removesuffix(".git")
+                    != repository.rstrip("/").removesuffix(".git")):
+                raise TaskInputError("续聊必须使用原来的任务类型、仓库和分支")
+            await asyncio.to_thread(git, workdir, "check-ref-format", "--branch", saved_branch)
+            try:
+                await asyncio.to_thread(git, workdir, "checkout", saved_branch, repository=repository)
+            except RuntimeError as exc:
+                raise TaskInputError("续聊对应的功能分支不存在，请使用新的 sessionId") from exc
+            branch = saved_branch
+        else:
+            await asyncio.to_thread(
+                _clone_repository, repository, source_branch, tag, workdir, task_id=updater.task_id,
+            )
+            branch = await asyncio.to_thread(
+                create_feature_branch, workdir, source_branch, updater.task_id, instruction
+            )
         context["branch"] = branch
         if cancel_event.is_set():
             raise asyncio.CancelledError
@@ -233,7 +261,7 @@ class CodingAgent:
 
         result, markdown_paths = await run_codex(
             workdir, instruction, cancel_event,
-            session_id=session_id, resume=resume, branch=branch,
+            session_id=session_id, resume=resume, branch=branch, source_branch=source_branch,
             task_id=updater.task_id, on_message=forward_message, updater=updater,
         )
         if cancel_event.is_set():

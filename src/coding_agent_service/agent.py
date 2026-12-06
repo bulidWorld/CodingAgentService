@@ -104,23 +104,31 @@ class AgentRouter(AgentExecutor):
         self._semaphore = asyncio.Semaphore(max(1, int(os.getenv("MAX_CONCURRENT_TASKS", "2"))))
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._workspace_locks: WeakValueDictionary[Path, asyncio.Lock] = WeakValueDictionary()
+        self._active_repositories: set[str] = set()
         self.chat_agent = ChatAgent()
         self.coding_agent = CodingAgent()
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         """执行一项 A2A 任务，并通过 updater 持续发布任务状态。"""
         task = context.current_task or new_task_from_user_message(context.message)
-        if context.current_task is None:
-            await event_queue.enqueue_event(task)
         updater = TaskUpdater(event_queue, task.id, task.context_id)
-        await publish_status_message(updater, "正在准备任务")
+        task_enqueued = context.current_task is not None
 
         cancel_event = asyncio.Event()
         # cancel() 通过任务 ID 设置事件；执行结束后必须移除，避免字典持续增长。
         self._cancel_events[task.id] = cancel_event
+        repository_key: str | None = None
+        repository_reserved = False
         try:
             task_type, repository, branch, tag, instruction, resume_session_id = _task_fields(context)
             session_id = resume_session_id or str(uuid.uuid4())
+            # A2A contextId 与服务端 Codex session_id 共用同一个 UUID，续聊时稳定关联。
+            task.context_id = session_id
+            updater = TaskUpdater(event_queue, task.id, session_id)
+            if not task_enqueued:
+                await event_queue.enqueue_event(task)
+                task_enqueued = True
+            await publish_status_message(updater, "正在准备任务")
             if task_type == "chat":
                 # 同一聊天会话使用相同的工作目录路径。
                 workdir = self.workspace / f"chat-{session_id}"
@@ -133,6 +141,24 @@ class AgentRouter(AgentExecutor):
                 # URL-derived folder names are human-readable; a suffix avoids collisions
                 # between different hosts or owners that use the same repository name.
                 repo_key = hashlib.sha256(repository.rstrip("/").removesuffix(".git").encode()).hexdigest()[:10]
+                repository_key = repo_key
+                # 在任何异步等待前检查并占用仓库，确保同一进程内同仓任务不会排队进入 Codex。
+                if repository_key in self._active_repositories:
+                    message = "代码仓已有任务正在执行"
+                    logger.warning(
+                        message,
+                        extra={"log_type": "business", "event": "repository_task_rejected",
+                               "task_id": task.id, "repository": repository},
+                    )
+                    await updater.add_artifact(parts=[new_text_part(message)])
+                    await publish_status_data(
+                        updater,
+                        {"type": "MESSAGE", "text": message},
+                        state=TaskState.TASK_STATE_FAILED,
+                    )
+                    return
+                self._active_repositories.add(repository_key)
+                repository_reserved = True
                 workdir = self.projects_root / f"{repo_name}-{repo_key}"
 
             lock = self._workspace_locks.get(workdir)
@@ -177,6 +203,12 @@ class AgentRouter(AgentExecutor):
                 state=TaskState.TASK_STATE_CANCELED,
             )
         except Exception as exc:
+            if not task_enqueued:
+                # 参数校验失败也要先登记任务，再发布失败状态。
+                await event_queue.enqueue_event(task)
+                task_enqueued = True
+                updater = TaskUpdater(event_queue, task.id, task.context_id)
+                await publish_status_message(updater, "正在准备任务")
             logger.exception("Agent task failed", extra={"log_type": "exception", "task_id": task.id,
                 "event": "task_failed", "task_type": task_type if "task_type" in locals() else "unknown",
                 "branch": branch if "branch" in locals() else None,
@@ -191,6 +223,8 @@ class AgentRouter(AgentExecutor):
             )
         finally:
             self._cancel_events.pop(task.id, None)
+            if repository_reserved and repository_key is not None:
+                self._active_repositories.discard(repository_key)
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         """通知正在运行的任务协作式取消。"""

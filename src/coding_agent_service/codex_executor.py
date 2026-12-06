@@ -38,6 +38,25 @@ from coding_agent_service.prompts import build_chat_prompt, build_coding_prompt
 logger = logging.getLogger(__name__)
 
 
+def get_session_scope(session_id: str) -> dict[str, object] | None:
+    """读取服务端持久化的 Codex 会话范围。
+
+    参数：
+        session_id: 服务侧会话标识。
+    返回值：会话范围；会话文件不存在时返回 None。
+    """
+    codex_home = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").resolve()
+    session_file = codex_home / "coding-agent-service" / f"{session_id}.json"
+    try:
+        saved = json.loads(session_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    scope = saved.get("scope")
+    if not isinstance(scope, dict):
+        raise TaskInputError("Codex 会话范围数据无效")
+    return scope
+
+
 def _markdown_paths(item: FileChangeThreadItem, workdir: Path) -> set[Path]:
     """筛选此次文件修改中实际存在的 Markdown 路径。
 
@@ -327,6 +346,7 @@ async def execute_codex(
     resume: bool,
     chat: bool,
     branch: str | None,
+    source_branch: str | None,
     log_context: dict[str, object],
     set_phase: Callable[[str], Awaitable[None]],
     publish_progress: Callable[..., Awaitable[None]],
@@ -343,6 +363,7 @@ async def execute_codex(
         resume: 是否恢复已有 Codex 会话。
         chat: 是否使用聊天模式。
         branch: coding 会话关联的 Git 分支。
+        source_branch: coding 会话请求的原始目标分支。
         log_context: 请求级日志上下文。
         set_phase: 更新外层请求阶段的异步回调。
         publish_progress: 发布进度文本的异步回调。
@@ -358,6 +379,8 @@ async def execute_codex(
     codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
     session_file = codex_home / "coding-agent-service" / f"{session_id}.json"
     scope = {"mode": mode, "cwd": str(workdir), "branch": branch}
+    if not chat and source_branch is not None:
+        scope["source_branch"] = source_branch
     thread_id = None
     if resume:
         try:
@@ -370,7 +393,10 @@ async def execute_codex(
                        "session_id": session_id},
             )
         else:
-            if saved["scope"] != scope:
+            saved_scope = saved["scope"]
+            # 兼容旧 session 文件：旧版本没有 source_branch 字段，但仍校验已保存的范围。
+            if any(saved_scope.get(key) != value for key, value in scope.items()
+                   if key != "source_branch" or key in saved_scope):
                 raise TaskInputError("续聊必须使用原来的任务类型、仓库和分支")
             thread_id = saved["thread_id"]
             logger.warning(

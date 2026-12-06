@@ -236,6 +236,7 @@ async def run_codex(
     resume: bool,
     chat: bool = False,
     branch: str | None = None,
+    source_branch: str | None = None,
     task_id: str | None = None,
     on_message: Callable[[str], Awaitable[None]] | None = None,
     updater: TaskUpdater | None = None,
@@ -250,6 +251,7 @@ async def run_codex(
         resume: 是否续接已有 Codex 会话。
         chat: 是否按聊天模式执行。
         branch: coding 会话对应的 Git 分支。
+        source_branch: coding 会话请求的原始目标分支。
         task_id: A2A 任务标识。
         on_message: 可选的纯文本进度回调。
         updater: 可选的 A2A 更新器，用于发送结构化响应事件。
@@ -312,7 +314,7 @@ async def run_codex(
     async def execute() -> tuple[CodexResult, list[Path]]:
         return await execute_codex(
             working_path, instruction, session_id=session_id, resume=resume, chat=chat,
-            branch=branch, log_context=log_context, set_phase=set_phase,
+            branch=branch, source_branch=source_branch, log_context=log_context, set_phase=set_phase,
             publish_progress=publish_progress, publish_response_data=publish_response_data,
             set_last_event_method=lambda value: _set_last_event_method(value), get_mcp_servers=_mcp_servers,
         )

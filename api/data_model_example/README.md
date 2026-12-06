@@ -63,6 +63,6 @@ MCP 工具事件的 `toolName` 使用 SDK 提供的具体工具名称，例如 `
 
 在 `params.message.parts[].data` 中传入可选的 `sessionId`。省略、传 `null` 或传空白字符串都会新建会话。下一次请求传入返回的 UUID 即可续聊，也可在 JSON text part 中传入该字段。
 
-响应在完成状态消息的 `parts[].data.sessionId` 返回会话 ID；流式响应位于 `statusUpdate.status.message.parts[].data.sessionId`。该字段由服务生成并映射到 Codex 会话，A2A 的 `taskId` 和 `contextId` 仍按原协议使用。
+响应在完成状态消息的 `parts[].data.sessionId` 返回会话 ID；流式响应位于 `statusUpdate.status.message.parts[].data.sessionId`。服务将该 UUID 同时用作 A2A `contextId` 和 Codex `session_id`；`taskId` 仍为每个任务单独生成。
 
-续聊时使用相同的任务类型，coding 任务还需传入相同的仓库和分支。续聊恢复 Codex 的对话历史，代码工作区仍会按现有规则同步到远端分支。跨服务重启续聊需要持久化 `CODEX_HOME` 中的会话记录和会话映射，并保持工作目录路径一致。
+续聊时使用相同的任务类型，coding 任务还需传入相同的仓库和目标分支。续聊会恢复 Codex 对话历史，并复用原来的功能分支和工作区，保留该会话尚未提交的修改。跨服务重启续聊需要持久化 `CODEX_HOME` 中的会话记录和会话映射，并保持工作目录路径一致。
