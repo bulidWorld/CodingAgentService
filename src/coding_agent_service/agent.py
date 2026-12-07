@@ -109,7 +109,13 @@ class AgentRouter(AgentExecutor):
         self.coding_agent = CodingAgent()
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
-        """执行一项 A2A 任务，并通过 updater 持续发布任务状态。"""
+        """执行一项 A2A 任务，并通过 updater 持续发布任务状态。
+
+        参数：
+            context: A2A 请求上下文，包含 TaskManager 创建的任务。
+            event_queue: 用于向 A2A 客户端发送任务事件的队列。
+        返回值：无。
+        """
         task = context.current_task or new_task_from_user_message(context.message)
         updater = TaskUpdater(event_queue, task.id, task.context_id)
         task_enqueued = context.current_task is not None
@@ -122,9 +128,7 @@ class AgentRouter(AgentExecutor):
         try:
             task_type, repository, branch, tag, instruction, resume_session_id = _task_fields(context)
             session_id = resume_session_id or str(uuid.uuid4())
-            # A2A contextId 与服务端 Codex session_id 共用同一个 UUID，续聊时稳定关联。
-            task.context_id = session_id
-            updater = TaskUpdater(event_queue, task.id, session_id)
+            # A2A contextId 由 TaskManager 管理；Codex session_id 仅用于恢复模型会话。
             if not task_enqueued:
                 await event_queue.enqueue_event(task)
                 task_enqueued = True
