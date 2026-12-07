@@ -207,6 +207,9 @@ def _create_pull_request(repository: str, branch: str, base_branch: str, title: 
         with urlopen(request, timeout=30) as response:
             status = response.status
             result = json.loads(response.read().decode("utf-8"))
+            if not isinstance(result, dict):
+                # 成功响应应为 PR 对象；部分 Forgejo 实例可能返回列表或空正文。
+                result = {}
             logger.info("Pull Request created", extra={"log_type": "http", "method": "POST",
                 "path": urlsplit(endpoint).path, "status": response.status,
                 "duration_ms": round((time.monotonic() - started) * 1000, 2), "task_id": task_id})
