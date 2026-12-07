@@ -12,6 +12,15 @@ from coding_agent_service.git_push import _create_pull_request
 class PullRequestResponseTests(unittest.TestCase):
     """覆盖 Pull Request API 的成功响应格式。"""
 
+    def _repo_response(self) -> object:
+        """构造 Forgejo 仓库规范 owner/name 的响应。
+
+        参数：
+            self: 当前测试实例。
+        返回值：包含仓库规范路径的模拟响应。
+        """
+        return self._response({"owner": {"login": "canonical-owner"}, "name": "repo"})
+
     def _response(self, body: object) -> object:
         """构造模拟 HTTP 响应。
 
@@ -51,21 +60,23 @@ class PullRequestResponseTests(unittest.TestCase):
 
         return Response()
 
-    def test_forgejo_list_response_does_not_fail(self) -> None:
-        """Forgejo 返回列表时不应因字典访问而抛出 AttributeError。
+    def test_forgejo_list_response_without_pr_url_fails(self) -> None:
+        """Forgejo 返回列表且无法查询到 PR 地址时应报告失败。
 
         参数：
             self: 当前测试实例。
-        返回值：无；断言请求成功并返回空 PR 地址。
+            返回值：无；断言缺少 PR 地址时抛出错误。
         """
         with (
             patch.dict("os.environ", {"FORGE_PROVIDER": "forgejo", "FORGE_GIT_TOKEN": "token"}),
-            patch("coding_agent_service.git_push.urlopen", return_value=self._response([])),
+            patch("coding_agent_service.git_push.urlopen", side_effect=[
+                self._repo_response(), self._response([]), self._response([]), self._response([]),
+            ]),
         ):
-            result = _create_pull_request(
-                "https://forge.example/owner/repo.git", "feature/test", "main", "title", "task-1"
-            )
-        self.assertEqual(result, "")
+            with self.assertRaisesRegex(RuntimeError, "returned no web URL"):
+                _create_pull_request(
+                    "https://forge.example/owner/repo.git", "feature/test", "main", "title", "task-1"
+                )
 
     def test_object_response_returns_html_url(self) -> None:
         """对象响应优先返回网页地址。
@@ -76,12 +87,17 @@ class PullRequestResponseTests(unittest.TestCase):
         """
         with (
             patch.dict("os.environ", {"FORGE_PROVIDER": "forgejo", "FORGE_GIT_TOKEN": "token"}),
-            patch("coding_agent_service.git_push.urlopen", return_value=self._response({"html_url": "https://forge.example/pr/1"})),
+            patch("coding_agent_service.git_push.urlopen", side_effect=[
+                self._repo_response(), self._response([]),
+                self._response({"html_url": "https://forge.example/pr/1"}),
+            ]) as urlopen,
         ):
             result = _create_pull_request(
                 "https://forge.example/owner/repo.git", "feature/test", "main", "title", "task-1"
             )
         self.assertEqual(result, "https://forge.example/pr/1")
+        self.assertEqual(urlopen.call_args.args[0].full_url,
+                         "https://forge.example/api/v1/repos/canonical-owner/repo/pulls")
 
     def test_existing_pull_request_is_reused_without_post(self) -> None:
         """来源分支和目标分支相同的开放 PR 应复用且不重复创建。
@@ -92,14 +108,16 @@ class PullRequestResponseTests(unittest.TestCase):
         """
         with (
             patch.dict("os.environ", {"FORGE_PROVIDER": "forgejo", "FORGE_GIT_TOKEN": "token"}),
-            patch("coding_agent_service.git_push.urlopen", return_value=self._response([
-                {"head": {"ref": "feature/test"}, "base": {"ref": "main"},
-                 "html_url": "https://forge.example/pr/42"},
-            ])) as urlopen,
+            patch("coding_agent_service.git_push.urlopen", side_effect=[
+                self._repo_response(), self._response([
+                    {"head": {"ref": "feature/test"}, "base": {"ref": "main"},
+                     "html_url": "https://forge.example/pr/42"},
+                ]),
+            ]) as urlopen,
         ):
             result = _create_pull_request(
                 "https://forge.example/owner/repo.git", "feature/test", "main", "title", "task-1"
             )
 
         self.assertEqual(result, "https://forge.example/pr/42")
-        urlopen.assert_called_once()
+        self.assertEqual(urlopen.call_count, 2)

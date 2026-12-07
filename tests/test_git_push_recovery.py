@@ -120,6 +120,15 @@ class GitPublishRecoveryTests(unittest.TestCase):
 
         return Response()
 
+    def _repo_response(self) -> object:
+        """构造 Forgejo 仓库规范 owner/name 的响应。
+
+        参数：
+            self: 当前测试实例。
+        返回值：包含仓库规范路径的模拟响应。
+        """
+        return self._response({"owner": {"login": "owner"}, "name": "repo"})
+
     def _api_env(self) -> object:
         """返回测试用 Forgejo 环境变量补丁上下文。
 
@@ -138,7 +147,8 @@ class GitPublishRecoveryTests(unittest.TestCase):
         """
         with self._api_env(), patch(
             "coding_agent_service.git_push.urlopen",
-            return_value=self._response({"html_url": "https://forge.example/pulls/1"}),
+            side_effect=[self._repo_response(), self._response([]),
+                         self._response({"html_url": "https://forge.example/pulls/1"})],
         ):
             commit_sha, files, pr_url = self._recover()
 
@@ -157,7 +167,8 @@ class GitPublishRecoveryTests(unittest.TestCase):
         (self.workdir / "README.md").write_text("new follow-up change\n", encoding="utf-8")
         with self._api_env(), patch(
             "coding_agent_service.git_push.urlopen",
-            return_value=self._response({"html_url": "https://forge.example/pulls/5"}),
+            side_effect=[self._repo_response(), self._response([]),
+                         self._response({"html_url": "https://forge.example/pulls/5"})],
         ):
             commit_sha, files, pr_url = self._recover("follow-up commit")
 
@@ -177,14 +188,15 @@ class GitPublishRecoveryTests(unittest.TestCase):
         head_before = self._run_git(self.workdir, "rev-parse", "HEAD")
         with self._api_env(), patch(
             "coding_agent_service.git_push.urlopen",
-            return_value=self._response({"html_url": "https://forge.example/pulls/2"}),
+            side_effect=[self._repo_response(), self._response([]),
+                         self._response({"html_url": "https://forge.example/pulls/2"})],
         ) as urlopen:
             commit_sha, files, pr_url = self._recover()
 
         self.assertEqual(commit_sha, head_before)
         self.assertEqual(files, ["README.md"])
         self.assertEqual(pr_url, "https://forge.example/pulls/2")
-        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual(urlopen.call_count, 3)
         self.assertEqual(self._run_git(self.workdir, "rev-list", "--count", "main..HEAD"), "1")
 
     def test_existing_pull_request_is_reused_during_recovery(self) -> None:
@@ -200,13 +212,13 @@ class GitPublishRecoveryTests(unittest.TestCase):
             "html_url": "https://forge.example/pulls/3",
         }])
         with self._api_env(), patch(
-            "coding_agent_service.git_push.urlopen", return_value=existing,
+            "coding_agent_service.git_push.urlopen", side_effect=[self._repo_response(), existing],
         ) as urlopen:
             _commit_sha, _files, pr_url = self._recover()
 
         self.assertEqual(pr_url, "https://forge.example/pulls/3")
-        self.assertEqual(urlopen.call_count, 1)
-        self.assertEqual(urlopen.call_args.args[0].get_method(), "GET")
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertTrue(all(call.args[0].get_method() == "GET" for call in urlopen.call_args_list))
 
     def test_lost_create_response_is_reconciled_by_lookup(self) -> None:
         """POST 已在服务端生效但响应丢失时应查询并返回已创建 PR。
@@ -222,7 +234,7 @@ class GitPublishRecoveryTests(unittest.TestCase):
         }])
         with self._api_env(), patch(
             "coding_agent_service.git_push.urlopen",
-            side_effect=[self._response([]), URLError("response lost"), existing],
+            side_effect=[self._repo_response(), self._response([]), URLError("response lost"), existing],
         ) as urlopen:
             pr_url = _create_pull_request(
                 "https://forge.example/owner/repo.git", "feature/recovery", "main",
@@ -230,9 +242,9 @@ class GitPublishRecoveryTests(unittest.TestCase):
             )
 
         self.assertEqual(pr_url, "https://forge.example/pulls/4")
-        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual(urlopen.call_count, 4)
         self.assertEqual([call.args[0].get_method() for call in urlopen.call_args_list],
-                         ["GET", "POST", "GET"])
+                         ["GET", "GET", "POST", "GET"])
 
 
 if __name__ == "__main__":

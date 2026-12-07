@@ -260,10 +260,24 @@ def _create_pull_request(repository: str, branch: str, base_branch: str, title: 
         task_id: 关联日志的任务标识。
     返回值：新建 PR 的网页地址。
     """
+    provider, _api_root, project, endpoint, _hostname, auth_header = _pull_request_api(repository)
+    if provider == "forgejo":
+        # Forgejo 仓库可能把旧 owner 路径重定向到新 owner；POST 重定向会被 urllib 改写为 GET。
+        repo_endpoint = endpoint.rsplit("/pulls", 1)[0]
+        repo_request = Request(repo_endpoint, headers={auth_header[0]: auth_header[1]}, method="GET")
+        try:
+            with urlopen(repo_request, timeout=30) as response:
+                repo_info = json.loads(response.read().decode("utf-8"))
+        except (HTTPError, URLError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"无法解析 Forgejo 仓库规范路径: {exc}") from exc
+        owner = repo_info.get("owner", {}).get("login") if isinstance(repo_info, dict) else None
+        repo_name = repo_info.get("name") if isinstance(repo_info, dict) else None
+        if not isinstance(owner, str) or not owner or not isinstance(repo_name, str) or not repo_name:
+            raise RuntimeError("Forgejo 仓库信息未返回有效 owner/name")
+        endpoint = f"{_api_root}/repos/{quote(owner)}/{quote(repo_name)}/pulls"
     existing_url = _find_existing_pull_request(repository, branch, base_branch, task_id)
     if existing_url is not None:
         return existing_url
-    provider, _api_root, project, endpoint, _hostname, auth_header = _pull_request_api(repository)
     token = auth_header[1].split(" ", 1)[-1]
     if provider == "github":
         payload = {"title": title[:256], "head": branch, "base": base_branch,
@@ -291,7 +305,14 @@ def _create_pull_request(repository: str, branch: str, base_branch: str, title: 
             logger.info("Pull Request created", extra={"log_type": "http", "method": "POST",
                 "path": urlsplit(endpoint).path, "status": response.status,
                 "duration_ms": round((time.monotonic() - started) * 1000, 2), "task_id": task_id})
-            return str(result.get("html_url") or result.get("web_url") or "")
+            pr_url = str(result.get("html_url") or result.get("web_url") or "").strip()
+            if pr_url:
+                return pr_url
+            # 部分 Forgejo 部署在创建成功时返回空正文，重新查询取得网页地址。
+            existing_url = _find_existing_pull_request(repository, branch, base_branch, task_id)
+            if existing_url:
+                return existing_url
+            raise RuntimeError("Pull Request API succeeded but returned no web URL")
     except Exception as exc:
         status = exc.code if isinstance(exc, HTTPError) else (502 if isinstance(exc, URLError) else status)
         detail = ""
