@@ -121,14 +121,19 @@ def create_app() -> Starlette:
 
     public_card = make_card(public_skills)
     extended_card = make_card(public_skills + extended_skills)
+    agent_router = AgentRouter()
     handler = DefaultRequestHandler(
-        agent_executor=AgentRouter(),
+        agent_executor=agent_router,
         task_store=InMemoryTaskStore(),
         agent_card=public_card,
         extended_agent_card=extended_card,
     )
     routes = [*create_agent_card_routes(public_card), *create_jsonrpc_routes(handler, "/")]
-    return Starlette(routes=routes, middleware=[Middleware(BearerTokenMiddleware, token=token)])
+    return Starlette(
+        routes=routes,
+        middleware=[Middleware(BearerTokenMiddleware, token=token)],
+        on_shutdown=[agent_router.close],
+    )
 
 
 app = create_app()

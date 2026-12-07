@@ -228,7 +228,7 @@ def _create_pull_request(repository: str, branch: str, base_branch: str, title: 
 
 
 def commit_push_and_create_pr(workdir: Path, repository: str, branch: str, base_branch: str, title: str,
-                              task_id: str, instruction: str) -> tuple[str, list[str], str]:
+                              task_id: str, commit_message: str) -> tuple[str, list[str], str]:
     """暂存并提交变更，推送功能分支后创建 Pull Request。
 
     参数：
@@ -238,7 +238,7 @@ def commit_push_and_create_pr(workdir: Path, repository: str, branch: str, base_
         base_branch: 用户传入的 PR 目标分支。
         title: Pull Request 标题。
         task_id: 关联日志的任务标识。
-        instruction: 用于生成提交标题的任务说明。
+        commit_message: 已生成的 Git 提交消息。
     返回值：提交 SHA、变更文件名列表和 PR 地址。
     """
     with _logged_phase(task_id, "stage_changes", branch=branch, workspace=str(workdir)):
@@ -250,13 +250,11 @@ def commit_push_and_create_pr(workdir: Path, repository: str, branch: str, base_
         return "", [], ""
     author = os.getenv("GIT_AUTHOR_NAME", "Coding Agent")
     email = os.getenv("GIT_AUTHOR_EMAIL", "coding-agent@example.invalid")
-    prefix = os.getenv("GIT_COMMIT_PREFIX", "fix")
-    commit_title = re.sub(r"\s+", " ", instruction).strip()[:65] or "fix bug"
     changed_files = staged.splitlines()
     with _logged_phase(task_id, "commit_changes", branch=branch, file_count=len(changed_files),
                        workspace=str(workdir)):
         _git(workdir, "-c", f"user.name={author}", "-c", f"user.email={email}", "commit", "-m",
-             f"{prefix}: {commit_title}", task_id=task_id)
+             commit_message, task_id=task_id)
     commit_sha = _git(workdir, "rev-parse", "HEAD", task_id=task_id)
     with _logged_phase(task_id, "push_changes", branch=branch, commit_sha=commit_sha,
                        workspace=str(workdir)):

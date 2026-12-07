@@ -19,6 +19,7 @@ from a2a.helpers import new_text_part
 
 from coding_agent_service.codex_client import publish_status_data, publish_status_message, run_codex
 from coding_agent_service.codex_executor import get_session_scope
+from coding_agent_service.commit_message import generate_commit_message
 from coding_agent_service.errors import TaskInputError
 from coding_agent_service.git_push import _git, _git_with_retry, commit_push_and_create_pr, create_feature_branch
 
@@ -298,9 +299,12 @@ class CodingAgent:
 
         await report_phase("stage_changes", "正在暂存文件变更")
         await report_phase("commit_changes", "正在提交并推送功能分支")
+        commit_message = await generate_commit_message(
+            workdir, cancel_event, session_id=session_id,
+        )
         commit_sha, changed_files, pr_url = await asyncio.to_thread(
-            commit_push_and_create_pr, workdir, repository, branch, source_branch, instruction,
-            updater.task_id, instruction,
+            commit_push_and_create_pr, workdir, repository, branch, source_branch, commit_message,
+            updater.task_id, commit_message,
         )
         if not commit_sha:
             await publish_status_data(

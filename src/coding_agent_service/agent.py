@@ -28,6 +28,7 @@ from coding_agent_service.chat_agent import ChatAgent
 from coding_agent_service.coding_agent import CodingAgent
 from coding_agent_service.codex_client import publish_status_data, publish_status_message
 from coding_agent_service.errors import TaskInputError
+from coding_agent_service.codex_instances import close_codex_instances
 
 logger = logging.getLogger(__name__)
 
@@ -236,3 +237,7 @@ class AgentRouter(AgentExecutor):
             cancel_event = self._cancel_events.get(context.current_task.id)
             if cancel_event:
                 cancel_event.set()
+
+    async def close(self) -> None:
+        """关闭路由器持有的 Codex SDK 客户端实例。"""
+        await close_codex_instances()

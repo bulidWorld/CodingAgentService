@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from pathlib import Path
 
-from openai_codex import ApprovalMode, AsyncCodex, CodexConfig, Sandbox
+from openai_codex import ApprovalMode, Sandbox
 from openai_codex.generated.v2_all import (
     AgentMessageDeltaNotification,
     AgentMessageThreadItem,
@@ -32,6 +32,7 @@ from openai_codex.generated.v2_all import (
 )
 
 from coding_agent_service.codex_models import CodexResult
+from coding_agent_service.codex_instances import get_codex_instance
 from coding_agent_service.errors import TaskInputError
 from coding_agent_service.prompts import build_chat_prompt, build_coding_prompt
 
@@ -436,46 +437,40 @@ async def execute_codex(
 
     markdown_files: set[Path] = set()
     await set_phase("starting_sdk")
-    # Forge 凭证由服务的 Git 子进程使用，覆盖 SDK 默认继承的值。
-    codex_env = {
-        "CODEX_HOME": str(codex_home),
-        "FORGE_GIT_USERNAME": "",
-        "FORGE_GIT_TOKEN": "",
-    }
-    async with AsyncCodex(CodexConfig(cwd=str(workdir), env=codex_env)) as codex:
-        await set_phase("opening_thread")
-        thread = await codex.thread_resume(thread_id, **options) if thread_id else await codex.thread_start(**options)
-        logger.info("Codex thread ready", extra={**log_context, "event": "thread_ready", "thread_id": thread.id})
-        prompt = build_chat_prompt(instruction) if chat else build_coding_prompt(instruction)
-        await set_phase("starting_turn")
-        turn = await thread.turn(prompt, effort=ReasoningEffort(effort) if effort else None)
-        turn_context = {**log_context, "thread_id": thread.id, "turn": turn.id}
-        logger.info("Codex turn ready", extra={**turn_context, "event": "turn_ready"})
-        await set_phase("waiting_for_first_event")
-        handler = CodexEventHandler(
-            turn_context=turn_context, workdir=workdir, markdown_files=markdown_files,
-            tool_started={}, publish_progress=publish_progress, publish_response_data=publish_response_data,
-            set_phase=set_phase,
-        )
+    codex = await get_codex_instance(session_id, workdir)
+    await set_phase("opening_thread")
+    thread = await codex.thread_resume(thread_id, **options) if thread_id else await codex.thread_start(**options)
+    logger.info("Codex thread ready", extra={**log_context, "event": "thread_ready", "thread_id": thread.id})
+    prompt = build_chat_prompt(instruction) if chat else build_coding_prompt(instruction)
+    await set_phase("starting_turn")
+    turn = await thread.turn(prompt, effort=ReasoningEffort(effort) if effort else None)
+    turn_context = {**log_context, "thread_id": thread.id, "turn": turn.id}
+    logger.info("Codex turn ready", extra={**turn_context, "event": "turn_ready"})
+    await set_phase("waiting_for_first_event")
+    handler = CodexEventHandler(
+        turn_context=turn_context, workdir=workdir, markdown_files=markdown_files,
+        tool_started={}, publish_progress=publish_progress, publish_response_data=publish_response_data,
+        set_phase=set_phase,
+    )
+    try:
+        async with aclosing(turn.stream()) as stream:
+            async for event in stream:
+                set_last_event_method(event.method)
+                await handler.handle(event)
+    except asyncio.CancelledError:
         try:
-            async with aclosing(turn.stream()) as stream:
-                async for event in stream:
-                    set_last_event_method(event.method)
-                    await handler.handle(event)
-        except asyncio.CancelledError:
-            try:
-                await asyncio.wait_for(turn.interrupt(), timeout=3)
-            except Exception:
-                logger.debug("Codex turn interruption failed", extra=log_context, exc_info=True)
-            raise
-        if not handler.completed:
-            raise RuntimeError("Codex 未返回任务完成事件")
-        if not resume:
-            session_file.parent.mkdir(parents=True, exist_ok=True)
-            temporary = session_file.with_suffix(".tmp")
-            temporary.write_text(json.dumps({"scope": scope, "thread_id": thread.id}), encoding="utf-8")
-            temporary.replace(session_file)
-            logger.info("Codex session saved", extra={**turn_context, "event": "session_saved"})
+            await asyncio.wait_for(turn.interrupt(), timeout=3)
+        except Exception:
+            logger.debug("Codex turn interruption failed", extra=log_context, exc_info=True)
+        raise
+    if not handler.completed:
+        raise RuntimeError("Codex 未返回任务完成事件")
+    if not resume:
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = session_file.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"scope": scope, "thread_id": thread.id}), encoding="utf-8")
+        temporary.replace(session_file)
+        logger.info("Codex session saved", extra={**turn_context, "event": "session_saved"})
     return CodexResult(session_id, handler.final_text), sorted(markdown_files)
 
 
