@@ -82,3 +82,24 @@ class PullRequestResponseTests(unittest.TestCase):
                 "https://forge.example/owner/repo.git", "feature/test", "main", "title", "task-1"
             )
         self.assertEqual(result, "https://forge.example/pr/1")
+
+    def test_existing_pull_request_is_reused_without_post(self) -> None:
+        """来源分支和目标分支相同的开放 PR 应复用且不重复创建。
+
+        参数：
+            self: 当前测试实例。
+        返回值：无；断言已有 PR 地址被返回且只发起查询请求。
+        """
+        with (
+            patch.dict("os.environ", {"FORGE_PROVIDER": "forgejo", "FORGE_GIT_TOKEN": "token"}),
+            patch("coding_agent_service.git_push.urlopen", return_value=self._response([
+                {"head": {"ref": "feature/test"}, "base": {"ref": "main"},
+                 "html_url": "https://forge.example/pr/42"},
+            ])) as urlopen,
+        ):
+            result = _create_pull_request(
+                "https://forge.example/owner/repo.git", "feature/test", "main", "title", "task-1"
+            )
+
+        self.assertEqual(result, "https://forge.example/pr/42")
+        urlopen.assert_called_once()

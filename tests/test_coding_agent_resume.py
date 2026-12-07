@@ -56,6 +56,10 @@ class CodingAgentResumeTests(unittest.IsolatedAsyncioTestCase):
                     return_value=feature_branch,
                 ) as create_branch,
                 patch("coding_agent_service.coding_agent.run_codex", run_codex),
+                patch(
+                    "coding_agent_service.coding_agent.commit_push_and_create_pr",
+                    return_value=("", [], ""),
+                ),
                 patch("coding_agent_service.coding_agent.publish_status_message", publish_message),
                 patch("coding_agent_service.coding_agent.publish_status_data", publish_data),
             ):

@@ -14,7 +14,11 @@ RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" uv
 COPY pyproject.toml uv.lock ./
 COPY src ./src
 
-RUN uv sync -vv --frozen --no-dev --no-install-project
+# 先通过腾讯 PyPI 镜像下载大体积 Codex CLI wheel，避免锁文件中的官方文件站地址拖慢构建。
+RUN uv venv \
+    && uv pip install --python .venv/bin/python \
+    https://mirrors.cloud.tencent.com/pypi/packages/df/2a/6d0d45906683f70ed104f0577d31f03d2889daedb6759672290f11d053ec/openai_codex_cli_bin-0.172.0-py3-none-manylinux_2_17_x86_64.whl \
+    && uv sync --system-certs --frozen --no-dev --no-install-project --no-install-package openai-codex-cli-bin
 
 FROM python:3.11-slim AS runtime
 

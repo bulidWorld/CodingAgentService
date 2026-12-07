@@ -281,36 +281,30 @@ class CodingAgent:
         await report_phase("check_changes", "正在检查工作区变更", notify=False)
         status = await asyncio.to_thread(git, workdir, "status", "--porcelain")
         # 以 porcelain 格式判断工作区是否有变更，避免解析面向人的 Git 输出。
-        if not status:
+        if status:
+            await report_phase("stage_changes", "正在暂存文件变更")
+            await report_phase("commit_changes", "正在提交并推送功能分支")
+            commit_message = await generate_commit_message(
+                workdir, cancel_event, session_id=session_id,
+            )
+        else:
+            # 续聊可能接手已提交或已推送但 PR 尚未创建的分支，因此仍执行发布恢复检查。
+            await report_phase("recover_publish", "工作区干净，正在检查是否有待推送提交或待创建的 Pull Request")
+            commit_message = ""
+        commit_sha, changed_files, pr_url = await asyncio.to_thread(
+            commit_push_and_create_pr, workdir, repository, branch, source_branch, commit_message,
+            updater.task_id, commit_message,
+        )
+        if not commit_sha:
             await report_phase("publish_results", "正在发布任务结果", notify=False)
             summary = result.text or "Codex 未生成代码变更；仓库保持不变。"
             for path, content in markdown_contents:
                 await _add_markdown_artifact(updater, path, content)
             await publish_status_data(
                 updater,
-                {
-                    "type": "MESSAGE",
-                    "text": f"{summary}\n\n任务完成，没有需要提交的代码变更",
-                    "sessionId": result.session_id,
-                },
+                {"type": "MESSAGE", "text": f"{summary}\n\n任务完成，没有待提交的代码变更",
+                 "sessionId": result.session_id},
                 state=TaskState.TASK_STATE_COMPLETED,
-            )
-            return workdir
-
-        await report_phase("stage_changes", "正在暂存文件变更")
-        await report_phase("commit_changes", "正在提交并推送功能分支")
-        commit_message = await generate_commit_message(
-            workdir, cancel_event, session_id=session_id,
-        )
-        commit_sha, changed_files, pr_url = await asyncio.to_thread(
-            commit_push_and_create_pr, workdir, repository, branch, source_branch, commit_message,
-            updater.task_id, commit_message,
-        )
-        if not commit_sha:
-            await publish_status_data(
-                updater,
-                {"type": "MESSAGE", "text": "工作区存在变更，但没有可提交的暂存内容"},
-                state=TaskState.TASK_STATE_FAILED,
             )
             return workdir
 

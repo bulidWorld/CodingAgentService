@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)
@@ -143,16 +143,12 @@ def create_feature_branch(workdir: Path, source_branch: str, task_id: str, instr
     return branch
 
 
-def _create_pull_request(repository: str, branch: str, base_branch: str, title: str, task_id: str) -> str:
-    """通过 GitHub 或 GitLab API 创建代码评审请求。
+def _pull_request_api(repository: str) -> tuple[str, str, str, str, str, tuple[str, str]]:
+    """解析仓库对应的代码托管 API 和认证信息。
 
     参数：
-        repository: GitHub 或 GitLab 仓库地址。
-        branch: PR 来源分支。
-        base_branch: 用户传入的 PR 目标分支。
-        title: PR 标题。
-        task_id: 关联日志的任务标识。
-    返回值：新建 PR 的网页地址。
+        repository: 远端仓库地址。
+    返回值：provider、API 根地址、项目路径、PR/MR endpoint、仓库主机和认证头。
     """
     remote = urlsplit(repository)
     if remote.scheme in {"http", "https", "ssh"} and remote.hostname:
@@ -163,13 +159,13 @@ def _create_pull_request(repository: str, branch: str, base_branch: str, title: 
     else:
         scp_match = re.fullmatch(r"(?:[^@/:]+@)?([^/:]+):([^\s]+)", repository)
         if not scp_match:
-            raise RuntimeError("无法从仓库地址解析 GitHub 仓库")
+            raise RuntimeError("无法从仓库地址解析代码托管项目")
         hostname, path = scp_match.group(1), scp_match.group(2).removesuffix(".git")
         authority = hostname
         scheme = "https"
     parts = path.split("/")
     if len(parts) != 2:
-        raise RuntimeError("无法从仓库地址解析 GitHub owner/repository")
+        raise RuntimeError("无法从仓库地址解析 owner/repository")
     provider = os.getenv("FORGE_PROVIDER", "github" if hostname.lower() == "github.com" else "forgejo").lower()
     token = os.getenv("FORGE_GIT_TOKEN") or os.getenv("GITHUB_TOKEN")
     if not token:
@@ -178,24 +174,106 @@ def _create_pull_request(repository: str, branch: str, base_branch: str, title: 
         default_api = "https://api.github.com" if hostname.lower() == "github.com" else f"{scheme}://{authority}/api/v3"
         api_root = os.getenv("GITHUB_API_URL", default_api).rstrip("/")
         endpoint = f"{api_root}/repos/{quote(parts[0])}/{quote(parts[1])}/pulls"
-        payload = {"title": title[:256], "head": branch, "base": base_branch,
-                   "body": "由 Coding Agent 自动生成。"}
         auth_header = ("Authorization", f"Bearer {token}")
     elif provider == "gitlab":
         api_root = os.getenv("GITLAB_API_URL", f"{scheme}://{authority}/api/v4").rstrip("/")
         project = quote("/".join(parts), safe="")
         endpoint = f"{api_root}/projects/{project}/merge_requests"
-        payload = {"title": title[:256], "source_branch": branch, "target_branch": base_branch,
-                   "description": "由 Coding Agent 自动生成。"}
         auth_header = ("PRIVATE-TOKEN", token)
     elif provider == "forgejo":
         api_root = os.getenv("FORGEJO_API_URL", f"{scheme}://{authority}/api/v1").rstrip("/")
         endpoint = f"{api_root}/repos/{quote(parts[0])}/{quote(parts[1])}/pulls"
-        payload = {"title": title[:256], "head": branch, "base": base_branch,
-                   "body": "由 Coding Agent 自动生成。"}
         auth_header = ("Authorization", f"token {token}")
     else:
         raise RuntimeError("FORGE_PROVIDER 仅支持 github、gitlab 或 forgejo")
+    return provider, api_root, "/".join(parts), endpoint, hostname, auth_header
+
+
+def _find_existing_pull_request(
+    repository: str, branch: str, base_branch: str, task_id: str,
+) -> str | None:
+    """查找同一来源分支和目标分支的开放 PR/MR。
+
+    参数：
+        repository: 远端仓库地址。
+        branch: PR/MR 来源分支。
+        base_branch: PR/MR 目标分支。
+        task_id: 关联日志的任务标识。
+    返回值：已存在 PR/MR 的网页地址；未找到时返回 None。
+    """
+    provider, _api_root, project, endpoint, _hostname, auth_header = _pull_request_api(repository)
+    if provider == "gitlab":
+        endpoint = endpoint + "?" + urlencode({"state": "opened", "source_branch": branch,
+                                                "target_branch": base_branch})
+    else:
+        endpoint = endpoint + "?" + urlencode({"state": "open"})
+    headers = {auth_header[0]: auth_header[1]}
+    if provider == "github":
+        headers["Accept"] = "application/vnd.github+json"
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+    request = Request(endpoint, headers=headers, method="GET")
+    started = time.monotonic()
+    try:
+        with urlopen(request, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8"))
+            candidates = result if isinstance(result, list) else [result]
+            for item in candidates:
+                if not isinstance(item, dict):
+                    continue
+                if provider == "gitlab":
+                    matches = item.get("source_branch") == branch and item.get("target_branch") == base_branch
+                    url = item.get("web_url")
+                else:
+                    head = item.get("head")
+                    base = item.get("base")
+                    matches = (isinstance(head, dict) and head.get("ref") == branch
+                               and isinstance(base, dict) and base.get("ref") == base_branch)
+                    url = item.get("html_url")
+                if matches:
+                    logger.info("Existing Pull Request found", extra={"log_type": "business",
+                        "event": "pull_request_reused", "task_id": task_id, "provider": provider,
+                        "branch": branch, "ref": base_branch,
+                        "duration_ms": round((time.monotonic() - started) * 1000, 2)})
+                    return str(url or "")
+            return None
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:1000]
+        logger.error("Pull Request lookup failed", extra={"log_type": "http", "method": "GET",
+            "path": urlsplit(endpoint).path, "status": exc.code,
+            "duration_ms": round((time.monotonic() - started) * 1000, 2), "task_id": task_id})
+        raise RuntimeError(f"{provider} Pull Request lookup failed: HTTP {exc.code}; response={detail}") from exc
+    except URLError as exc:
+        logger.error("Pull Request lookup failed", extra={"log_type": "http", "method": "GET",
+            "path": urlsplit(endpoint).path, "status": 502,
+            "duration_ms": round((time.monotonic() - started) * 1000, 2), "task_id": task_id})
+        raise RuntimeError(f"{provider} Pull Request lookup failed: {exc}") from exc
+
+
+def _create_pull_request(repository: str, branch: str, base_branch: str, title: str, task_id: str) -> str:
+    """查找并按需创建 GitHub、GitLab 或 Forgejo 代码评审请求。
+
+    参数：
+        repository: GitHub 或 GitLab 仓库地址。
+        branch: PR 来源分支。
+        base_branch: 用户传入的 PR 目标分支。
+        title: PR 标题。
+        task_id: 关联日志的任务标识。
+    返回值：新建 PR 的网页地址。
+    """
+    existing_url = _find_existing_pull_request(repository, branch, base_branch, task_id)
+    if existing_url is not None:
+        return existing_url
+    provider, _api_root, project, endpoint, _hostname, auth_header = _pull_request_api(repository)
+    token = auth_header[1].split(" ", 1)[-1]
+    if provider == "github":
+        payload = {"title": title[:256], "head": branch, "base": base_branch,
+                   "body": "由 Coding Agent 自动生成。"}
+    elif provider == "gitlab":
+        payload = {"title": title[:256], "source_branch": branch, "target_branch": base_branch,
+                   "description": "由 Coding Agent 自动生成。"}
+    else:
+        payload = {"title": title[:256], "head": branch, "base": base_branch,
+                   "body": "由 Coding Agent 自动生成。"}
     request_headers = {"Content-Type": "application/json", auth_header[0]: auth_header[1]}
     if provider == "github":
         request_headers["Accept"] = "application/vnd.github+json"
@@ -221,6 +299,13 @@ def _create_pull_request(repository: str, branch: str, base_branch: str, title: 
             detail = exc.read().decode("utf-8", errors="replace")[:3000]
             if token:
                 detail = detail.replace(token, "[redacted]")
+        # POST 可能已在服务端成功但响应丢失；重新查询以避免把已创建的 PR 当作失败。
+        try:
+            existing_url = _find_existing_pull_request(repository, branch, base_branch, task_id)
+        except Exception:
+            existing_url = None
+        if existing_url is not None:
+            return existing_url
         request_log = {"method": "POST", "path": urlsplit(endpoint).path, "status": status,
                        "duration_ms": round((time.monotonic() - started) * 1000, 2), "task_id": task_id}
         logger.error("Pull Request API request failed", extra={"log_type": "http", **request_log})
@@ -232,7 +317,7 @@ def _create_pull_request(repository: str, branch: str, base_branch: str, title: 
 
 def commit_push_and_create_pr(workdir: Path, repository: str, branch: str, base_branch: str, title: str,
                               task_id: str, commit_message: str) -> tuple[str, list[str], str]:
-    """暂存并提交变更，推送功能分支后创建 Pull Request。
+    """提交未提交变更，并补齐已有提交的推送及 Pull Request。
 
     参数：
         workdir: 本地仓库目录。
@@ -247,18 +332,31 @@ def commit_push_and_create_pr(workdir: Path, repository: str, branch: str, base_
     with _logged_phase(task_id, "stage_changes", branch=branch, workspace=str(workdir)):
         _git(workdir, "add", "--all", task_id=task_id)
         staged = _git(workdir, "diff", "--cached", "--name-only", task_id=task_id)
-    if not staged:
-        logger.warning("No staged files to commit", extra={"log_type": "business", "event": "empty_staging",
-                       "task_id": task_id, "branch": branch, "workspace": str(workdir)})
+    if staged:
+        author = os.getenv("GIT_AUTHOR_NAME", "Coding Agent")
+        email = os.getenv("GIT_AUTHOR_EMAIL", "coding-agent@example.invalid")
+        with _logged_phase(task_id, "commit_changes", branch=branch, file_count=len(staged.splitlines()),
+                           workspace=str(workdir)):
+            _git(workdir, "-c", f"user.name={author}", "-c", f"user.email={email}", "commit", "-m",
+                 commit_message, task_id=task_id)
+    else:
+        logger.info("No uncommitted changes; checking for commits that still need publishing",
+                    extra={"log_type": "business", "event": "commit_recovery_check",
+                           "task_id": task_id, "branch": branch})
+
+    with _logged_phase(task_id, "fetch_base_branch", branch=branch, ref=base_branch):
+        _git_with_retry(workdir, "fetch", "--no-tags", "origin",
+                        f"+refs/heads/{base_branch}:refs/remotes/origin/{base_branch}",
+                        task_id=task_id, repository=repository)
+    base_ref = f"refs/remotes/origin/{base_branch}"
+    ahead = int(_git(workdir, "rev-list", "--count", f"{base_ref}..HEAD", task_id=task_id))
+    if ahead == 0:
+        logger.warning("No commits ahead of target branch to publish", extra={"log_type": "business",
+                       "event": "nothing_to_publish", "task_id": task_id, "branch": branch,
+                       "ref": base_branch})
         return "", [], ""
-    author = os.getenv("GIT_AUTHOR_NAME", "Coding Agent")
-    email = os.getenv("GIT_AUTHOR_EMAIL", "coding-agent@example.invalid")
-    changed_files = staged.splitlines()
-    with _logged_phase(task_id, "commit_changes", branch=branch, file_count=len(changed_files),
-                       workspace=str(workdir)):
-        _git(workdir, "-c", f"user.name={author}", "-c", f"user.email={email}", "commit", "-m",
-             commit_message, task_id=task_id)
     commit_sha = _git(workdir, "rev-parse", "HEAD", task_id=task_id)
+    changed_files = _git(workdir, "diff", "--name-only", f"{base_ref}...HEAD", task_id=task_id).splitlines()
     with _logged_phase(task_id, "push_changes", branch=branch, commit_sha=commit_sha,
                        workspace=str(workdir)):
         _git_with_retry(workdir, "push", "-u", "origin", branch,

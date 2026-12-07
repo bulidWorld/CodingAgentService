@@ -82,6 +82,10 @@ TOOL_LABELS = {
 }
 
 
+class CodexTurnInterruptedError(RuntimeError):
+    """表示 Codex turn 被中断且未能正常完成。"""
+
+
 class CodexEventHandler:
     """按 SDK 通知类型处理 Codex 流事件。"""
 
@@ -335,6 +339,26 @@ class CodexEventHandler:
         )
         if payload.turn.status != TurnStatus.completed:
             detail = payload.turn.error.message if payload.turn.error else payload.turn.status.value
+            if payload.turn.status == TurnStatus.interrupted:
+                logger.error(
+                    "Codex turn was interrupted before completion",
+                    extra={
+                        **self.turn_context,
+                        "log_type": "exception",
+                        "event": "turn_interrupted",
+                        "status": payload.turn.status.value,
+                        "detail": detail,
+                        "duration_ms": payload.turn.duration_ms,
+                        "completed_at": payload.turn.completed_at,
+                    },
+                )
+                raise CodexTurnInterruptedError(f"Codex 任务被中断：{detail}")
+            logger.error(
+                "Codex turn failed",
+                extra={**self.turn_context, "log_type": "exception", "event": "turn_failed",
+                       "status": payload.turn.status.value, "detail": detail,
+                       "duration_ms": payload.turn.duration_ms},
+            )
             raise RuntimeError(f"Codex 任务失败：{detail}")
         self.completed = True
 
