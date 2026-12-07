@@ -33,7 +33,7 @@ RUN sed -i \
     /etc/apt/sources.list.d/debian.sources
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bubblewrap ca-certificates curl git openssh-client \
+    && apt-get install -y --no-install-recommends bubblewrap ca-certificates curl git maven default-jdk-headless openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
