@@ -7,6 +7,7 @@ import logging
 import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from dotenv import load_dotenv
 import yaml
@@ -129,10 +130,18 @@ def create_app() -> Starlette:
         extended_agent_card=extended_card,
     )
     routes = [*create_agent_card_routes(public_card), *create_jsonrpc_routes(handler, "/")]
+    @asynccontextmanager
+    async def lifespan(_: Starlette):
+        """管理 AgentRouter 生命周期；应用关闭时释放其持有的资源。"""
+        try:
+            yield
+        finally:
+            await agent_router.close()
+
     return Starlette(
         routes=routes,
         middleware=[Middleware(BearerTokenMiddleware, token=token)],
-        on_shutdown=[agent_router.close],
+        lifespan=lifespan,
     )
 
 
