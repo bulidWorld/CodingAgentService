@@ -119,6 +119,7 @@ class CodexEventHandler:
         self.publish_response_data = publish_response_data
         self._set_phase = set_phase
         self.final_text = ""
+        self.reply_text = ""
         self.completed = False
         self.generating_reply = False
         self.first_event = True
@@ -205,13 +206,20 @@ class CodexEventHandler:
             await self.publish_progress("Codex 计划更新\n" + "\n".join(steps))
 
     async def _handle_message_delta(self, payload: AgentMessageDeltaNotification) -> None:
-        """在模型开始输出回复时发布一次进度。
+        """记录模型流式回复，并在开始输出时发布一次进度。
 
         参数：
             payload: agent 消息增量通知。
         返回：
             无返回值。
         """
+        if payload.delta:
+            self.reply_text += payload.delta
+            logger.info(
+                "Codex reply content received",
+                extra={**self.turn_context, "event": "reply_delta", "content": payload.delta,
+                       "content_length": len(self.reply_text)},
+            )
         if payload.delta and not self.generating_reply:
             self.generating_reply = True
             logger.info("Codex reply started", extra={**self.turn_context, "event": "reply_started"})
@@ -252,10 +260,20 @@ class CodexEventHandler:
         self.generating_reply = False
         if item.phase == MessagePhase.commentary:
             if item.text:
+                logger.info(
+                    "Codex commentary received",
+                    extra={**self.turn_context, "event": "reply_commentary", "content": item.text,
+                           "content_length": len(item.text)},
+                )
                 await self.publish_progress(item.text)
         else:
             # 最终正文交给上层随 A2A 任务完成事件发布。
             self.final_text = item.text
+            logger.info(
+                "Codex final reply received",
+                extra={**self.turn_context, "event": "reply_final", "content": item.text,
+                       "content_length": len(item.text)},
+            )
 
     async def _handle_tool(self, item: object, status: str) -> None:
         """记录工具生命周期并发布结构化工具事件。
@@ -466,6 +484,10 @@ async def execute_codex(
     thread = await codex.thread_resume(thread_id, **options) if thread_id else await codex.thread_start(**options)
     logger.info("Codex thread ready", extra={**log_context, "event": "thread_ready", "thread_id": thread.id})
     prompt = build_chat_prompt(instruction) if chat else build_coding_prompt(instruction)
+    logger.info(
+        "Codex prompt prepared",
+        extra={**log_context, "event": "prompt_sent", "content": prompt, "content_length": len(prompt)},
+    )
     await set_phase("starting_turn")
     turn = await thread.turn(prompt, effort=ReasoningEffort(effort) if effort else None)
     turn_context = {**log_context, "thread_id": thread.id, "turn": turn.id}

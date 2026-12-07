@@ -27,6 +27,7 @@ class JsonFormatter(logging.Formatter):
             "mcp_server_count", "tool_count", "thread_id", "item_id", "commit_sha", "file_count",
             "plan_statuses", "will_retry", "url_variable", "token_variable", "exit_code", "artifact_filename",
             "attempt", "next_attempt", "retry_delay_seconds",
+            "content", "content_length",
         ):
             value = getattr(record, key, None)
             if value is not None:

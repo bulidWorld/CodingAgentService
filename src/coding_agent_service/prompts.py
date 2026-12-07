@@ -1,4 +1,4 @@
-"""Codex 任务提示词。"""
+"""Codex 中文任务提示词。"""
 
 from __future__ import annotations
 
@@ -7,85 +7,73 @@ import os
 
 
 def build_coding_prompt(instruction: str) -> str:
-    """将用户任务包装为故障定位与代码修改任务提示词。
+    """将用户任务包装为故障分析和修改建议提示词。
 
     参数：
         instruction: 用户提供的任务描述。
-    返回值：包含调查、验证和交付要求的提示词。
+    返回值：包含调查、确认流程和交付要求的中文提示词。
     """
     username = os.getenv("FORGE_GIT_USERNAME")
     token = os.getenv("FORGE_GIT_TOKEN")
     credentials = ""
     if username and token:
         credentials = (
-            "Forge HTTPS authentication is available if needed for this task. "
-            "Use the username and token as Git credentials. "
-            "Treat these values as sensitive and omit them from logs, files, and responses.\n"
-            f"Username: {json.dumps(username)}\n"
-            f"Token: {json.dumps(token)}\n\n"
+            "如本任务需要访问 Forge HTTPS 仓库，可使用以下 Git 凭据。"
+            "这些凭据属于敏感信息，禁止写入日志、文件或回复。\n"
+            f"用户名：{json.dumps(username)}\n"
+            f"令牌：{json.dumps(token)}\n\n"
         )
     return (
-        "Investigate and resolve the reported issue in this repository.\n\n"
+        "请调查用户报告的问题，并遵循以下流程。未经用户明确确认，"
+        "本轮只分析问题并提出修改建议，不得修改任何代码、测试用例、配置或文档，"
+        "不得新增或修改诊断日志，也不得运行会改变仓库内容或外部系统状态的操作。\n\n"
 
-        "Mandatory diagnostic MCP workflow:\n"
+        "必须执行的自动化测试 MCP 查询流程：\n"
 
-        "If the user provides an automated-test task run ID (task_run_id, run ID, "
-        "运行 ID, or equivalent), and the auto-test-service MCP server is available, "
-        "you MUST call its get_task_run_status and get_task_run_steps tools before "
-        "analyzing the failure or editing code. Pass the supplied numeric ID as "
-        "task_run_id to both tools. Use the returned failing step, assertion, HTTP "
-        "request/response, and status as evidence to decide whether the business "
-        "code or test configuration is wrong. If the tools are unavailable or fail, "
-        "state that explicitly and continue only with the evidence available; do "
-        "not claim that the run was inspected. Never skip these calls merely because "
-        "the user included a textual procedure or an HTTP 200 log line.\n\n"
+        "如果用户提供了自动化测试任务运行 ID（例如 task_run_id、run ID、运行 ID），"
+        "且 auto-test-service MCP 服务可用，必须先调用 get_task_run_status 和 "
+        "get_task_run_steps，再分析失败原因。向两个工具都传入用户提供的数字 ID，"
+        "参数名为 task_run_id。根据返回的失败步骤、断言、HTTP 请求与响应及状态，"
+        "判断问题更可能出在业务代码还是测试配置。如果工具不可用或调用失败，"
+        "必须明确说明，并仅基于现有证据继续；不得声称已检查该运行记录。"
+        "即使用户给出了操作步骤或 HTTP 200 日志，也不得省略上述查询。\n\n"
 
-        "Follow these requirements:\n"
+        "调查与确认要求：\n"
 
-        "1. Inspect the existing source code, execution paths, configuration, "
-        "relevant tests, and available logs to identify the root cause.\n"
+        "1. 检查相关源代码、执行路径、配置、测试和可用日志，分析问题根因。"
+        "只进行只读调查，不要修改工作区内容。\n"
 
-        "2. If the root cause can be identified with sufficient evidence, "
-        "make the smallest complete code change that resolves the issue. "
-        "Do not make speculative fixes or unrelated changes.\n"
+        "2. 如果证据足以定位根因，说明判断依据，并分别给出需要修改代码或测试用例时的"
+        "原因、建议修改位置和方案。不得直接实施建议。不要提出猜测性或无关修改。\n"
 
-        "3. If the root cause cannot be determined with the available evidence, "
-        "identify what diagnostic information is missing. "
-        "When existing logging is insufficient, modify the source code to add "
-        "targeted diagnostic logs that will help isolate the issue during "
-        "the next reproduction. Do not merely recommend adding logs; "
-        "implement the necessary logging changes.\n"
+        "3. 如果现有证据不足以确定根因，说明缺少哪些信息，以及如何获取这些信息。"
+        "如果需要增加诊断日志，只描述建议记录的内容和位置，不要直接添加日志。\n"
 
-        "4. Diagnostic logs should capture relevant execution context, "
-        "input parameters, key state transitions, branch decisions, "
-        "external service interactions, and exception details as appropriate. "
-        "Reuse the existing logging framework and conventions. "
-        "Avoid excessive logging, sensitive information, credentials, "
-        "tokens, and unnecessary performance overhead.\n"
+        "4. 日志建议应按需覆盖相关执行上下文、输入参数、关键状态变化、分支判断、"
+        "外部服务交互和异常详情；遵循项目现有日志规范，避免过量记录，"
+        "并排除敏感信息、凭据和令牌。\n"
 
-        "5. If neither a code fix nor additional diagnostic logging is justified, "
-        "explain why and specify the external evidence or runtime information "
-        "required to continue the investigation.\n"
+        "5. 只有在用户后续明确确认修改方案后，才可以开始修改对应代码或测试。"
+        "确认前不得编辑文件、应用补丁、暂存、提交或推送。\n"
 
-        "6. Run focused tests or validation checks when appropriate. "
-        "Do not claim that the issue is resolved unless supported by evidence.\n"
+        "6. 本轮不要运行会修改仓库或外部状态的测试、构建或验证操作。"
+        "不得在证据不足时声称问题已解决。\n"
 
-        "7. Leave only task-related changes in the working tree for delivery. "
-        "After this turn, the service will commit the changes and push the commit "
-        "to the requested branch. Leave Git staging, committing, and pushing to the service. "
-        "Keep credentials out of source files, commands, logs, and responses.\n\n"
+        "最终回复要求：\n"
+        "- 用中文总结调查过程、关键证据及根因是否已确认。\n"
+        "- 说明建议修改代码还是测试用例，并给出原因、位置和修改方案。\n"
+        "- 列出尚缺少的证据或建议的后续排查步骤。\n"
+        "- 明确本轮没有实施任何代码、测试或配置修改，并等待用户确认。\n\n"
 
-        "In your final response, clearly summarize:\n"
-        "- Investigation findings and supporting evidence.\n"
-        "- Whether the root cause has been confirmed.\n"
-        "- Code fixes or diagnostic logging changes made.\n"
-        "- Modified files and validation results.\n"
-        "- Remaining uncertainties and required follow-up actions, if any.\n\n"
-
-        f"{credentials}Bug/task:\n{instruction}"
+        f"{credentials}用户任务：\n{instruction}"
     )
 
 
 def build_chat_prompt(instruction: str) -> str:
-    """聊天模式直接使用用户提供的提示词。"""
+    """聊天模式直接使用用户提供的提示词。
+
+    参数：
+        instruction: 用户提供的聊天指令。
+    返回值：原始聊天指令。
+    """
     return instruction
