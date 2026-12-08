@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -68,10 +69,10 @@ WAIT_MESSAGES = {
 }
 
 
-async def _mcp_servers() -> dict[str, dict[str, object]]:
-    """从 Secret 挂载的 YAML 文件读取 MCP 服务并记录服务公开的工具目录。
+async def _mcp_servers_with_guidance() -> tuple[dict[str, dict[str, object]], str]:
+    """读取 MCP 服务配置及服务公开的工具使用说明。
 
-    返回值：传入 Codex SDK 的 MCP 服务配置；文件不存在时返回空字典。
+    返回值：传入 Codex SDK 的服务配置，以及可加入提示词的工具目录说明。
     """
     config_path = Path(os.getenv("MCP_CONFIG_PATH", "/var/run/secrets/coding-agent/mcp-secret.yaml"))
     if not config_path.is_file():
@@ -79,10 +80,10 @@ async def _mcp_servers() -> dict[str, dict[str, object]]:
             "MCP configuration file not found",
             extra={"log_type": "llm", "event": "mcp_configuration_missing", "detail": str(config_path)},
         )
-        return {}
+        return {}, ""
     raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     if raw_config is None:
-        return {}
+        return {}, ""
     if not isinstance(raw_config, dict):
         raise ValueError("MCP configuration must be a mapping of server names to server settings")
 
@@ -114,17 +115,27 @@ async def _mcp_servers() -> dict[str, dict[str, object]]:
             "MCP server configured",
             extra={"log_type": "llm", "event": "mcp_configuration", "server": name, "status": "configured"},
         )
-    await _log_mcp_tools(tool_listing_servers)
+    guidance = await _log_mcp_tools(tool_listing_servers)
+    return servers, guidance
+
+
+async def _mcp_servers() -> dict[str, dict[str, object]]:
+    """读取并返回传入 Codex SDK 的 MCP 服务配置。
+
+    返回值：Codex SDK 使用的 MCP 服务配置。
+    """
+    servers, _ = await _mcp_servers_with_guidance()
     return servers
 
 
-async def _log_mcp_tools(servers: dict[str, dict[str, object]]) -> None:
-    """通过 MCP tools/list 查询每个服务公开的工具，并逐项写入 INFO 日志。
+async def _log_mcp_tools(servers: dict[str, dict[str, object]]) -> str:
+    """查询 MCP 工具目录，记录工具名称并整理工具说明。
 
     参数：
         servers: 已完成基础格式校验的 MCP 服务参数。
-    返回值：无；查询失败时记录 warning，不影响 Codex 后续连接服务。
+    返回值：供提示词使用的工具名称、用途和输入说明；查询失败时跳过对应服务。
     """
+    guidance_lines: list[str] = []
     async with httpx.AsyncClient(timeout=10.0) as client:
         for server_name, config in servers.items():
             if config.get("transport") != "streamable_http":
@@ -183,6 +194,14 @@ async def _log_mcp_tools(servers: dict[str, dict[str, object]]) -> None:
                 )
                 for tool in tools:
                     if isinstance(tool, dict) and tool.get("name"):
+                        description = tool.get("description")
+                        input_schema = tool.get("inputSchema")
+                        line = f"- {server_name}.{tool['name']}"
+                        if isinstance(description, str) and description.strip():
+                            line += f": {description.strip()}"
+                        if isinstance(input_schema, dict) and input_schema:
+                            line += f"\n  Input schema: {json.dumps(input_schema, ensure_ascii=False)}"
+                        guidance_lines.append(line)
                         logger.info(
                             "MCP tool listed",
                             extra={"log_type": "llm", "event": "mcp_tool_listed", "server": server_name,
@@ -194,6 +213,7 @@ async def _log_mcp_tools(servers: dict[str, dict[str, object]]) -> None:
                     extra={"log_type": "llm", "event": "mcp_tools_list_failed", "server": server_name,
                            "detail": str(exc)},
                 )
+    return "\n".join(guidance_lines)
 
 
 def _parse_mcp_jsonrpc_response(
@@ -316,7 +336,8 @@ async def run_codex(
             working_path, instruction, session_id=session_id, resume=resume, chat=chat,
             branch=branch, source_branch=source_branch, log_context=log_context, set_phase=set_phase,
             publish_progress=publish_progress, publish_response_data=publish_response_data,
-            set_last_event_method=lambda value: _set_last_event_method(value), get_mcp_servers=_mcp_servers,
+            set_last_event_method=lambda value: _set_last_event_method(value),
+            get_mcp_servers=_mcp_servers_with_guidance,
         )
 
     def _set_last_event_method(value: str) -> None:

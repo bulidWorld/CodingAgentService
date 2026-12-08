@@ -1,13 +1,13 @@
 [
   {
     "name": "coding-agent-service",
-    "path": "KunPeng/agent/coding-agent",
+    "path": "kunpeng/agent/coding-agent",
     "Dockerfile": "./Dockerfile",
     "context": "."
   },
   {
     "name": "codex-log-collector",
-    "path": "KunPeng/agent/coding-agent",
+    "path": "kunpeng/agent/coding-agent",
     "Dockerfile": "./codex_log_collector/Dockerfile",
     "context": "."
   }

@@ -206,7 +206,7 @@ class CodexEventHandler:
             await self.publish_progress("Codex 计划更新\n" + "\n".join(steps))
 
     async def _handle_message_delta(self, payload: AgentMessageDeltaNotification) -> None:
-        """记录模型流式回复，并在开始输出时发布一次进度。
+        """累积模型流式回复，并在开始输出时发布一次进度。
 
         参数：
             payload: agent 消息增量通知。
@@ -215,11 +215,6 @@ class CodexEventHandler:
         """
         if payload.delta:
             self.reply_text += payload.delta
-            logger.info(
-                "Codex reply content received",
-                extra={**self.turn_context, "event": "reply_delta", "content": payload.delta,
-                       "content_length": len(self.reply_text)},
-            )
         if payload.delta and not self.generating_reply:
             self.generating_reply = True
             logger.info("Codex reply started", extra={**self.turn_context, "event": "reply_started"})
@@ -395,7 +390,7 @@ async def execute_codex(
     publish_progress: Callable[..., Awaitable[None]],
     publish_response_data: Callable[[dict[str, object]], Awaitable[None]],
     set_last_event_method: Callable[[str], None],
-    get_mcp_servers: Callable[[], Awaitable[dict[str, dict[str, object]]]],
+    get_mcp_servers: Callable[[], Awaitable[tuple[dict[str, dict[str, object]], str]]],
 ) -> tuple[CodexResult, list[Path]]:
     """建立 Codex 会话、执行 turn，并收集结果和 Markdown 文件。
 
@@ -412,7 +407,7 @@ async def execute_codex(
         publish_progress: 发布进度文本的异步回调。
         publish_response_data: 发布结构化响应数据的异步回调。
         set_last_event_method: 保存最近 SDK event 方法名的回调。
-        get_mcp_servers: 获取并记录所有已配置 MCP 服务的回调。
+        get_mcp_servers: 获取 MCP 服务配置及发现的工具说明。
     返回：
         Codex 最终文本结果及修改的 Markdown 文件路径。
     """
@@ -452,7 +447,8 @@ async def execute_codex(
             extra={**log_context, "log_type": "business", "event": "session_created", "session_id": session_id},
         )
 
-    config = {"mcp_servers": await get_mcp_servers()}
+    mcp_servers, mcp_tool_guidance = await get_mcp_servers()
+    config = {"mcp_servers": mcp_servers}
     logger.info(
         "Codex runtime configuration prepared",
         extra={**log_context, "event": "sdk_options_prepared", "model": os.getenv("CODEX_MODEL"),
@@ -483,7 +479,10 @@ async def execute_codex(
     await set_phase("opening_thread")
     thread = await codex.thread_resume(thread_id, **options) if thread_id else await codex.thread_start(**options)
     logger.info("Codex thread ready", extra={**log_context, "event": "thread_ready", "thread_id": thread.id})
-    prompt = build_chat_prompt(instruction) if chat else build_coding_prompt(instruction)
+    prompt = (
+        build_chat_prompt(instruction, mcp_tool_guidance)
+        if chat else build_coding_prompt(instruction, mcp_tool_guidance)
+    )
     logger.info(
         "Codex prompt prepared",
         extra={**log_context, "event": "prompt_sent", "content": prompt, "content_length": len(prompt)},
