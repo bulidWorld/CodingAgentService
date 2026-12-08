@@ -49,6 +49,7 @@ COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY --from=builder /app/.venv /app/.venv
 COPY src ./src
 COPY api ./api
+COPY maven-settings.xml /etc/maven/settings.xml
 
 RUN mkdir -p /var/service/coding-agent-service/share/projects \
     /var/service/coding-agent-service/share/work
