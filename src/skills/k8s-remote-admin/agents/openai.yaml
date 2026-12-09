@@ -1,0 +1,3 @@
+interface:
+  display_name: "K8s Remote Admin"
+  short_description: "Help with K8s Remote Admin tasks"

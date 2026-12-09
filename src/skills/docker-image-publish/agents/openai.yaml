@@ -1,0 +1,4 @@
+interface:
+  display_name: "Docker Image Publish"
+  short_description: "Build and push Docker images to Lingxi registry"
+  default_prompt: "Build the Docker image for this project using build_meta.json and push it to lingxi.image.io with a timestamped snapshot-0.0.1 tag."

@@ -192,6 +192,21 @@
         {"$ref": "./a2a.json#/$defs/Part"},
         {
           "type": "object",
+          "properties": {
+            "mediaType": {
+              "type": "string",
+              "enum": [
+                "application/json",
+                "text/plain",
+                "text/markdown",
+                "text/x-diff",
+                "application/octet-stream",
+                "application/zip",
+                "text/uri-list"
+              ],
+              "description": "附件内容的媒体类型。"
+            }
+          },
           "oneOf": [
             {"required": ["text"]},
             {"required": ["raw"]},

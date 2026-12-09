@@ -55,10 +55,34 @@ async def _add_markdown_artifact(
             last_chunk=True,
         )
     )
+
+
+async def _add_pr_artifact(updater: TaskUpdater, pr_url: str) -> None:
+    """将 Pull Request 网页连接作为 A2A URL 附件发布。
+
+    参数：
+        updater: 当前 A2A 任务状态更新器。
+        pr_url: 已创建 Pull Request 的网页地址。
+    返回值：无。
+    """
+    artifact = Artifact(
+        artifact_id=str(uuid.uuid4()),
+        name="Pull Request",
+        description="代码变更的 Pull Request 链接",
+        parts=[Part(url=pr_url, media_type="text/uri-list")],
+    )
+    await updater.event_queue.enqueue_event(
+        TaskArtifactUpdateEvent(
+            task_id=updater.task_id,
+            context_id=updater.context_id,
+            artifact=artifact,
+            last_chunk=True,
+        )
+    )
     logger.info(
-        "Markdown artifact published",
+        "Pull Request artifact published",
         extra={"log_type": "llm", "provider": "codex", "task_id": updater.task_id,
-               "event": "markdown_artifact_published", "artifact_filename": filename},
+               "event": "pull_request_artifact_published", "artifact_url": pr_url},
     )
 
 
@@ -315,8 +339,9 @@ class CodingAgent:
         summary = result.text or "代码修改已完成，提交已推送并创建 Pull Request。"
         for path, content in markdown_contents:
             await _add_markdown_artifact(updater, path, content)
+        await _add_pr_artifact(updater, pr_url)
         status_message = (
-            f"{summary}\n\n分支：{branch}\nTag：{tag}\nCommit：{commit_sha}\nPull Request：{pr_url}\n修改文件：\n"
+            f"{summary}\n\n分支：{branch}\nTag：{tag}\nCommit：{commit_sha}\n修改文件：\n"
             + "\n".join(f"- {name}" for name in changed_files)
         )
         await publish_status_data(
