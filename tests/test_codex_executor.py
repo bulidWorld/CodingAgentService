@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-from openai_codex.generated.v2_all import Turn, TurnCompletedNotification, TurnStatus
+from openai_codex.generated.v2_all import (
+    CommandExecutionThreadItem, Turn, TurnCompletedNotification, TurnStatus,
+)
 
 from coding_agent_service.codex_executor import CodexEventHandler, CodexTurnInterruptedError
 
@@ -67,6 +69,32 @@ class CodexTurnCompletionTests(unittest.IsolatedAsyncioTestCase):
         await handler._handle_turn_completed(self.make_payload(TurnStatus.completed))
 
         self.assertTrue(handler.completed)
+
+    async def test_exec_event_includes_command_and_cwd(self) -> None:
+        """内置 exec 工具事件应向 A2A 发布命令原文和工作目录。
+
+        参数：
+            self: 当前测试实例。
+        返回值：无；通过结构化事件断言工具名称和输入参数。
+        """
+        handler = self.make_handler()
+        item = CommandExecutionThreadItem(
+            command="const names = ALL_TOOLS.filter(x => /get_task_run/ .test(x.name))",
+            commandActions=[], cwd="/tmp", id="exec-1", status="inProgress",
+            type="commandExecution",
+        )
+
+        await handler._handle_tool(item, "started")
+
+        handler.publish_response_data.assert_awaited_once_with({
+            "type": "TOOL_EXECUTION_START",
+            "toolCallId": "exec-1",
+            "toolName": "exec",
+            "arguments": {
+                "command": item.command,
+                "cwd": "/tmp",
+            },
+        })
 
 
 if __name__ == "__main__":

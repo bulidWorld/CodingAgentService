@@ -27,6 +27,8 @@ Schema 的请求/响应边界通过模型名和 `description` 标注：`CodingAg
 
 MCP 工具事件的 `toolName` 使用 SDK 提供的具体工具名称，例如 `Read`；`mcpToolCall` 是事件类型，不应作为 MCP 工具名称返回。非 MCP 工具则使用对应的工具类型名称，例如 `commandExecution`。
 
+内置终端执行事件使用 `toolName: "exec"`，`arguments` 返回 Codex SDK 提供的命令和工作目录，例如 `{"command":"...","cwd":"/..."}`。
+
 例如，工具开始执行时可以这样表示：
 
 ```json

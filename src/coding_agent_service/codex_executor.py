@@ -285,7 +285,16 @@ class CodexEventHandler:
         began = self.tool_started.pop(item.id, None) if status == "completed" else None
         # MCP item 的 type 固定为 mcpToolCall，面向客户端的名称应取具体 tool 字段。
         # 按 SDK 的判别字段读取，避免 item 包装类型变化时把通用类型名发给客户端。
-        tool_name = getattr(item, "tool", None) if item.type == "mcpToolCall" else item.type
+        tool_name = (
+            getattr(item, "tool", None) if item.type == "mcpToolCall"
+            else "exec" if isinstance(item, CommandExecutionThreadItem)
+            else item.type
+        )
+        arguments = None
+        if isinstance(item, CommandExecutionThreadItem):
+            arguments = {"command": item.command, "cwd": item.model_dump(mode="json")["cwd"]}
+        elif isinstance(item, McpToolCallThreadItem):
+            arguments = item.arguments
         if status == "started" and item.type == "mcpToolCall":
             logger.info(
                 "MCP tool call started",
@@ -299,6 +308,7 @@ class CodexEventHandler:
             "Codex tool event",
             extra={**self.turn_context, "event": "tool_call", "tool_name": tool_name,
                    "server": item.server if isinstance(item, McpToolCallThreadItem) else None,
+                   "arguments": arguments,
                    "message_type": item.type, "tool_use_id": item.id, "status": status,
                    "status_detail": status_detail, "exit_code": exit_code,
                    "duration_ms": round((now - began) * 1000, 2) if began is not None else None},
@@ -312,8 +322,8 @@ class CodexEventHandler:
         }
         if tool_name:
             tool_event["toolName"] = tool_name
-        if isinstance(item, McpToolCallThreadItem) and item.arguments is not None:
-            tool_event["arguments"] = item.arguments
+        if arguments is not None:
+            tool_event["arguments"] = arguments
         if status == "completed":
             result = None
             if isinstance(item, CommandExecutionThreadItem):

@@ -16,6 +16,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
+from starlette.routing import Mount
 from starlette.types import ASGIApp
 
 from a2a.server.request_handlers import DefaultRequestHandler
@@ -88,7 +89,11 @@ def create_app() -> Starlette:
     if len(token) < 24:
         raise RuntimeError("A2A_API_TOKEN must be configured with at least 24 characters")
 
-    base_url = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    service_name = os.getenv("SERVICE_NAME", "coding-agent-service").strip().strip("/")
+    if not service_name or "/" in service_name or service_name in {".", ".."}:
+        raise RuntimeError("SERVICE_NAME must be a non-empty single path segment")
+    service_path = f"/{service_name}"
+    base_url = f"{os.getenv('PUBLIC_BASE_URL', 'http://127.0.0.1:8000').rstrip('/')}{service_path}"
     card_path = Path(__file__).resolve().parents[2] / "api" / "agent-card.yaml"
     card_data = yaml.safe_load(card_path.read_text(encoding="utf-8"))
     public_skills = [AgentSkill(**skill) for skill in card_data["skills"]]
@@ -139,7 +144,7 @@ def create_app() -> Starlette:
             await agent_router.close()
 
     return Starlette(
-        routes=routes,
+        routes=[Mount(service_path, app=Starlette(routes=routes))],
         middleware=[Middleware(BearerTokenMiddleware, token=token)],
         lifespan=lifespan,
     )

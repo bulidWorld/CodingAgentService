@@ -377,7 +377,9 @@ def commit_push_and_create_pr(workdir: Path, repository: str, branch: str, base_
                        "ref": base_branch})
         return "", [], ""
     commit_sha = _git(workdir, "rev-parse", "HEAD", task_id=task_id)
-    changed_files = _git(workdir, "diff", "--name-only", f"{base_ref}...HEAD", task_id=task_id).splitlines()
+    # Git 默认会把非 ASCII 路径名转义，关闭 quotePath 以便任务结果直接显示中文文件名。
+    changed_files = _git(workdir, "-c", "core.quotePath=false", "diff", "--name-only",
+                         f"{base_ref}...HEAD", task_id=task_id).splitlines()
     with _logged_phase(task_id, "push_changes", branch=branch, commit_sha=commit_sha,
                        workspace=str(workdir)):
         _git_with_retry(workdir, "push", "-u", "origin", branch,

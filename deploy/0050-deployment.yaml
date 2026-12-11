@@ -19,7 +19,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: coding-agent-service
-          image: lingxi.image.io/kunpeng/agent/coding-agent/coding-agent-service:0.2.17
+          image: lingxi.image.io/kunpeng/agent/coding-agent/coding-agent-service:snapshot-0.0.1-20261211115957
           imagePullPolicy: IfNotPresent
           securityContext:
             capabilities:
@@ -53,7 +53,7 @@ spec:
               mountPath: /var/run/secrets/coding-agent
               readOnly: true
         - name: codex-log-collector
-          image: lingxi.image.io/kunpeng/agent/coding-agent/codex-log-collector:0.1.14
+          image: lingxi.image.io/kunpeng/agent/coding-agent/codex-log-collector:snapshot-0.0.1-20261209202541
           imagePullPolicy: IfNotPresent
           env:
             - name: CODEX_HOME

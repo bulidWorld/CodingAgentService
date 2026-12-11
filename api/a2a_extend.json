@@ -128,7 +128,7 @@
         },
         "arguments": {
           "$ref": "./a2a.json#/$defs/Value",
-          "description": "Tool arguments, commonly present on TOOL_EXECUTION_START."
+          "description": "Tool arguments, commonly present on TOOL_EXECUTION_START. For the built-in exec tool this contains command and cwd."
         },
         "result": {
           "$ref": "./a2a.json#/$defs/Value",

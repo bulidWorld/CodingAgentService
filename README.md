@@ -21,19 +21,19 @@ cp ".env copy.example" .env
 uvicorn coding_agent_service.server:app --app-dir src --host 0.0.0.0 --port 8000
 ```
 
-卡片地址为 `GET /.well-known/agent-card.json`。所有 `POST` A2A JSON-RPC 请求都必须带 `A2A-Version: 1.0` 和 `Authorization: Bearer <A2A_API_TOKEN>`。服务支持 A2A streaming，长任务可通过 `SendStreamingMessage` 接收仓库同步、Codex 会话、计划与工具、结果收集、提交和推送等进度。连续等待时会收到当前 Codex 阶段和耗时。生产环境应通过 HTTPS 暴露服务。
+所有 REST 接口均以 `SERVICE_NAME` 作为首层 path。默认服务名为 `coding-agent-service`，因此 Agent Card 地址为 `GET /coding-agent-service/.well-known/agent-card.json`，A2A JSON-RPC 地址为 `POST /coding-agent-service/`。所有 `POST` A2A JSON-RPC 请求都必须带 `A2A-Version: 1.0` 和 `Authorization: Bearer <A2A_API_TOKEN>`。服务支持 A2A streaming，长任务可通过 `SendStreamingMessage` 接收仓库同步、Codex 会话、计划与工具、结果收集、提交和推送等进度。连续等待时会收到当前 Codex 阶段和耗时。生产环境应通过 HTTPS 暴露服务。
 
 ## Agent 能力发现
 
 | 接口 | 请求方式 | 作用 | 认证 |
 | --- | --- | --- | --- |
-| Agent Card | `GET /.well-known/agent-card.json` | 获取公开能力描述 | 不需要 |
-| `GetExtendedAgentCard` | A2A JSON-RPC 2.0 | 获取扩展能力描述 | Bearer Token |
+| Agent Card | `GET /{SERVICE_NAME}/.well-known/agent-card.json` | 获取公开能力描述 | 不需要 |
+| A2A JSON-RPC（含 `GetExtendedAgentCard`） | `POST /{SERVICE_NAME}/` | 提交任务、获取扩展能力描述及任务状态 | Bearer Token |
 
 请求扩展卡片示例：
 
 ```bash
-curl http://localhost:8000/ \
+curl http://localhost:8000/coding-agent-service/ \
   -H 'Content-Type: application/json' \
   -H 'A2A-Version: 1.0' \
   -H "Authorization: Bearer $A2A_API_TOKEN" \
@@ -53,7 +53,7 @@ curl http://localhost:8000/ \
 在同一个 data part 中传入可选的 `sessionId`。省略或传空值会新建 Codex 会话，传入响应 artifact 的 `data.sessionId` 会续聊。旧版 Claude 会话需要省略 sessionId 开始新的 Codex 会话。普通和流式响应的字段位置见[会话示例](api/data_model_example/README.md#延续-codex-会话)。
 
 ```bash
-curl http://localhost:8000/ \
+curl http://localhost:8000/coding-agent-service/ \
   -H 'Content-Type: application/json' \
   -H 'A2A-Version: 1.0' \
   -H "Authorization: Bearer $A2A_API_TOKEN" \
